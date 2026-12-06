@@ -29,13 +29,10 @@ volatile bool s_txDone = false;
 
 void IRAM_ATTR onLoRaTxDone() { s_txDone = true; }
 
-// The library's default, which begin() does not change.
-const long kLoRaBandwidthHz = 125000;
-
 }  // namespace
 
 LoRaRadioAdapter::LoRaRadioAdapter(int sckPin, int misoPin, int mosiPin, int ssPin, int rstPin,
-                                    int di0Pin, long band, int spreadingFactor, int txPowerDbm,
+                                    int di0Pin, const RadioProfile& radio, int txPowerDbm,
                                     int ledPin)
     : sckPin_(sckPin),
       misoPin_(misoPin),
@@ -43,20 +40,30 @@ LoRaRadioAdapter::LoRaRadioAdapter(int sckPin, int misoPin, int mosiPin, int ssP
       ssPin_(ssPin),
       rstPin_(rstPin),
       di0Pin_(di0Pin),
-      band_(band),
-      spreadingFactor_(spreadingFactor),
+      radio_(radio),
       txPowerDbm_(txPowerDbm),
       ledPin_(ledPin) {}
 
 bool LoRaRadioAdapter::begin() {
   SPI.begin(sckPin_, misoPin_, mosiPin_, ssPin_);
   LoRa.setPins(ssPin_, rstPin_, di0Pin_);
-  if (!LoRa.begin(band_)) {
+  if (!LoRa.begin(radio_.frequencyHz)) {
     return false;
   }
-  LoRa.setSpreadingFactor(spreadingFactor_);
+  // Every setting is applied explicitly, rather than relying on the
+  // library's defaults, because loraTxTimeoutMs() computes from the same
+  // profile and the gateway must match it exactly.
+  LoRa.setSpreadingFactor(radio_.spreadingFactor);
+  LoRa.setSignalBandwidth(radio_.bandwidthHz);
+  LoRa.setCodingRate4(radio_.codingRateDenominator);
+  LoRa.setPreambleLength(radio_.preambleSymbols);
+  LoRa.setSyncWord(radio_.syncWord);
+  if (radio_.crc) {
+    LoRa.enableCrc();
+  } else {
+    LoRa.disableCrc();
+  }
   LoRa.setTxPower(txPowerDbm_);
-  LoRa.enableCrc();
   LoRa.onTxDone(onLoRaTxDone);
   return true;
 }
@@ -70,7 +77,7 @@ bool LoRaRadioAdapter::send(const uint8_t* data, size_t len) {
     return false;  // radio still busy with an earlier transmission
   }
   len = LoRa.write(data, len);  // what fit in the radio's FIFO
-  uint32_t timeoutMs = loraTxTimeoutMs(len, spreadingFactor_, kLoRaBandwidthHz);
+  uint32_t timeoutMs = loraTxTimeoutMs(len, radio_);
 
   s_txDone = false;
   digitalWrite(ledPin_, HIGH);

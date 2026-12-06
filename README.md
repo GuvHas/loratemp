@@ -58,7 +58,11 @@ not in every packet: it is sent on the first 3 sends after power-up, until one
 send carrying it succeeds, and once a day after that. The binary layout is
 documented in loragateway's CLAUDE.md ("Binary frame v1").
 
-Radio settings must match the gateway: 868 MHz, spreading factor 9, CRC on.
+Radio settings must match the gateway exactly: 868.1 MHz, spreading factor
+9, 125 kHz bandwidth, coding rate 4/5, 8-symbol preamble, sync word 0x12,
+CRC on. They are in `include/radio_profile.h`, which loragateway has an
+identical copy of. Flash the gateway and every node in the same session
+when they change.
 
 ## Node id
 

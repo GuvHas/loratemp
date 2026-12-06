@@ -4,6 +4,7 @@
 #include <string>
 
 #include "payload.h"
+#include "radio_profile.h"
 
 void setUp() {}
 void tearDown() {}
@@ -159,36 +160,72 @@ void test_isScheduledDisplayBoot_always_true_when_every_boot_configured() {
   TEST_ASSERT_TRUE(isScheduledDisplayBoot(99, 1));
 }
 
-// ---------- LoRa airtime and TX timeout ----------
-// Reference values from the Semtech SX127x airtime formula for this
-// project's settings: BW 125 kHz, CR 4/5, 8-symbol preamble, explicit
-// header, CRC on.
+// ---------- Radio profile, LoRa airtime and TX timeout ----------
+
+// The node and loragateway must use identical radio settings; the gateway
+// pins the same values in its own test. Change both together.
+void test_radio_profile_matches_gateway() {
+  TEST_ASSERT_EQUAL(868100000L, kRadioProfile.frequencyHz);
+  TEST_ASSERT_EQUAL(9, kRadioProfile.spreadingFactor);
+  TEST_ASSERT_EQUAL(125000L, kRadioProfile.bandwidthHz);
+  TEST_ASSERT_EQUAL(5, kRadioProfile.codingRateDenominator);
+  TEST_ASSERT_EQUAL(8, kRadioProfile.preambleSymbols);
+  TEST_ASSERT_EQUAL(0x12, kRadioProfile.syncWord);
+  TEST_ASSERT_TRUE(kRadioProfile.crc);
+}
+
+// Reference values from the Semtech SX127x airtime formula, explicit header.
+static RadioProfile profileWithSf(int sf) {
+  RadioProfile p = kRadioProfile;
+  p.spreadingFactor = sf;
+  return p;
+}
 
 void test_loraAirtimeMs_typical_json_payload_at_sf9() {
-  TEST_ASSERT_EQUAL(472, (int)loraAirtimeMs(83, 9, 125000));
+  TEST_ASSERT_EQUAL(472, (int)loraAirtimeMs(83, profileWithSf(9)));
 }
 
 void test_loraAirtimeMs_short_payload_at_sf9() {
-  TEST_ASSERT_EQUAL(206, (int)loraAirtimeMs(24, 9, 125000));
+  TEST_ASSERT_EQUAL(206, (int)loraAirtimeMs(24, profileWithSf(9)));
 }
 
 void test_loraAirtimeMs_at_sf7() {
-  TEST_ASSERT_EQUAL(169, (int)loraAirtimeMs(98, 7, 125000));
+  TEST_ASSERT_EQUAL(169, (int)loraAirtimeMs(98, profileWithSf(7)));
 }
 
 void test_loraAirtimeMs_uses_low_data_rate_optimize_at_sf12() {
   // Symbol time 32.768 ms > 16 ms, so the formula's DE term is 1.
-  TEST_ASSERT_EQUAL(3449, (int)loraAirtimeMs(83, 12, 125000));
+  TEST_ASSERT_EQUAL(3449, (int)loraAirtimeMs(83, profileWithSf(12)));
+}
+
+// The timeout follows the profile, so a changed coding rate or preamble
+// cannot leave it computed for the old settings.
+void test_loraAirtimeMs_follows_coding_rate() {
+  RadioProfile p = profileWithSf(9);
+  p.codingRateDenominator = 8;  // 4/8
+  TEST_ASSERT_EQUAL(280, (int)loraAirtimeMs(24, p));
+}
+
+void test_loraAirtimeMs_follows_preamble_length() {
+  RadioProfile p = profileWithSf(9);
+  p.preambleSymbols = 12;
+  TEST_ASSERT_EQUAL(222, (int)loraAirtimeMs(24, p));
+}
+
+void test_loraAirtimeMs_follows_bandwidth() {
+  RadioProfile p = profileWithSf(9);
+  p.bandwidthHz = 250000;
+  TEST_ASSERT_EQUAL(103, (int)loraAirtimeMs(24, p));
 }
 
 void test_loraTxTimeoutMs_is_twice_airtime_plus_margin() {
-  TEST_ASSERT_EQUAL(2 * 472 + 100, (int)loraTxTimeoutMs(83, 9, 125000));
+  TEST_ASSERT_EQUAL(2 * 472 + 100, (int)loraTxTimeoutMs(83, profileWithSf(9)));
 }
 
 void test_loraTxTimeoutMs_covers_largest_packet() {
   // 255 bytes is the most a LoRa packet can hold; the timeout must still
   // exceed its airtime, or every full-size send would be reported failed.
-  TEST_ASSERT_GREATER_THAN(loraAirtimeMs(255, 9, 125000), loraTxTimeoutMs(255, 9, 125000));
+  TEST_ASSERT_GREATER_THAN(loraAirtimeMs(255, kRadioProfile), loraTxTimeoutMs(255, kRadioProfile));
 }
 
 // ---------- shouldForceDisplay ----------
@@ -414,7 +451,11 @@ int main(int argc, char** argv) {
   RUN_TEST(test_isScheduledDisplayBoot_false_between_scheduled_boots);
   RUN_TEST(test_isScheduledDisplayBoot_always_true_when_every_boot_configured);
 
+  RUN_TEST(test_radio_profile_matches_gateway);
   RUN_TEST(test_loraAirtimeMs_typical_json_payload_at_sf9);
+  RUN_TEST(test_loraAirtimeMs_follows_coding_rate);
+  RUN_TEST(test_loraAirtimeMs_follows_preamble_length);
+  RUN_TEST(test_loraAirtimeMs_follows_bandwidth);
   RUN_TEST(test_loraAirtimeMs_short_payload_at_sf9);
   RUN_TEST(test_loraAirtimeMs_at_sf7);
   RUN_TEST(test_loraAirtimeMs_uses_low_data_rate_optimize_at_sf12);

@@ -27,6 +27,7 @@ Stage files by name and leave `.pio/` out of commits.
 | Path | What it holds |
 | --- | --- |
 | `include/payload.h`, `src/payload.cpp` | Pure functions: `formatPayload()` (JSON), `encodeFrame()` (binary), `resolveNodeId()`, sleep duration, display scheduling. No Arduino headers. |
+| `include/radio_profile.h` | Radio settings shared with loragateway (identical copy there). |
 | `include/hal.h` | Interfaces for sensor, radio, display, power, clock and logger. |
 | `include/hal_esp32.h`, `src/hal_esp32.cpp` | ESP32 implementations of those interfaces. |
 | `include/orchestrator.h`, `src/orchestrator.cpp` | `runNode()`: one full wake cycle. Uses only `hal.h`. |
@@ -86,8 +87,8 @@ the pull request and leave it as a manual check for the owner.
    `SLEEP_JITTER_MS` either way, or for `CRITICAL_SLEEP_MINUTES` when the
    battery is below `CRITICAL_BAT_VOLTAGE`. The packet is still sent first.
 
-`NodeId`, the sleep interval and the radio settings are constants at the top of
-`src/main.cpp`. `NodeId` defaults to empty (or the `NODE_ID` build flag), and
+`NodeId`, the sleep interval and TX power are constants at the top of
+`src/main.cpp`; the shared radio settings are in `include/radio_profile.h`. `NodeId` defaults to empty (or the `NODE_ID` build flag), and
 `resolveNodeId()` then derives the id from the MAC: `n-` plus the last 3 MAC
 bytes in hex, 8 bytes in total. A fixed id still wins, so a node can keep an
 id that already has history in Home Assistant. The readable name lives on
@@ -135,7 +136,13 @@ vectors in `test/test_payload/test_payload.cpp` are copied from loragateway's
 so `BINARY_PAYLOAD = false` goes back to JSON. `ILoRaRadio::send()` takes
 bytes and a length because a frame contains NULs.
 
-Radio settings must match the gateway: 868 MHz, spreading factor 9, CRC on.
+Radio settings must match the gateway exactly. They live in
+`include/radio_profile.h` (868.1 MHz, SF9, 125 kHz, CR 4/5, 8-symbol
+preamble, sync word 0x12, CRC on), an identical copy of loragateway's, and
+`test_radio_profile_matches_gateway` pins the values in both repositories.
+`LoRaRadioAdapter::begin()` applies every field and `loraTxTimeoutMs()`
+computes from the same profile, so change a value there, never only in one
+place. A change means flashing the gateway and every node in one session.
 
 ## Known gaps
 
