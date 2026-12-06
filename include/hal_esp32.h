@@ -8,6 +8,7 @@
 #include <SSD1306.h>
 
 #include "hal.h"
+#include "radio_profile.h"
 
 class DhtSensor : public ISensor {
  public:
@@ -22,15 +23,14 @@ class DhtSensor : public ISensor {
 class LoRaRadioAdapter : public ILoRaRadio {
  public:
   LoRaRadioAdapter(int sckPin, int misoPin, int mosiPin, int ssPin, int rstPin, int di0Pin,
-                    long band, int spreadingFactor, int txPowerDbm, int ledPin);
+                    const RadioProfile& radio, int txPowerDbm, int ledPin);
   bool begin() override;
   bool send(const uint8_t* data, size_t len) override;
   void end() override;
 
  private:
   int sckPin_, misoPin_, mosiPin_, ssPin_, rstPin_, di0Pin_;
-  long band_;
-  int spreadingFactor_;
+  RadioProfile radio_;
   int txPowerDbm_;
   int ledPin_;
 };

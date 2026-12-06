@@ -36,10 +36,16 @@ const int SLEEP_JITTER_MS = 5000;
 // on air at SF9 instead of 472 ms. Needs loragateway #29 or later on the
 // gateway; set false to go back to JSON.
 const bool BINARY_PAYLOAD = true;
-const int LORA_SF = 9;               // LoRa spreading factor (7-12, higher = more range)
+// Frequency, spreading factor and the other radio settings are in
+// include/radio_profile.h, shared with the gateway.
 
 // Power saving options
-const int LORA_TX_POWER = 14;        // TX power in dBm (2-20, lower = less range but saves battery)
+// TX power in dBm at the radio (2-20, lower = less range but saves battery).
+// The 868.0-868.6 MHz sub-band allows 25 mW ERP (14 dBm ERP). ERP is what
+// leaves the antenna relative to a dipole: this setting plus antenna gain
+// in dBd minus cable loss. 14 dBm stays inside it with the stock antenna
+// (about 2 dBi, 0 dBd); lower it by the extra gain of a better antenna.
+const int LORA_TX_POWER = 14;
 const int DISPLAY_EVERY_N = 12;      // Show OLED every Nth boot (12 = ~1hr at 5min sleep). 1 = always
 const int CPU_MHZ = 80;              // CPU frequency (80 is plenty for sensor work, default 240)
 // Spend the DHT settle time and the OLED hold in light sleep (~1 mA) instead
@@ -56,7 +62,6 @@ const bool LIGHT_SLEEP_WAITS = true;
 #define SS_PIN   18
 #define RST_PIN  23
 #define DI0_PIN  26
-#define BAND     868E6
 #define LED_PIN  25
 #define BAT_PIN  35  // GPIO35 is usually connected to the battery divider
 
@@ -137,7 +142,7 @@ void setup() {
   Serial.println("Node id: " + String(nodeId));
 
   DhtSensor sensor(DHTPIN, DHTTYPE);
-  LoRaRadioAdapter radio(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN, RST_PIN, DI0_PIN, BAND, LORA_SF,
+  LoRaRadioAdapter radio(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN, RST_PIN, DI0_PIN, kRadioProfile,
                           LORA_TX_POWER, LED_PIN);
   Ssd1306Display display(0x3C, SDA_PIN, SCL_PIN);
   AdcPower power(BAT_PIN);
