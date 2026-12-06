@@ -198,6 +198,14 @@ void test_loraAirtimeMs_uses_low_data_rate_optimize_at_sf12() {
   TEST_ASSERT_EQUAL(3449, (int)loraAirtimeMs(83, profileWithSf(12)));
 }
 
+// At SF11 / 125 kHz a symbol is 16.384 ms, but Arduino LoRa 0.8.0 decides
+// low data rate optimisation in whole milliseconds (16) and leaves it off.
+// The airtime must match what the radio does: 741 ms with it off, not
+// 823 ms with it on.
+void test_loraAirtimeMs_matches_library_ldro_rule_at_sf11() {
+  TEST_ASSERT_EQUAL(741, (int)loraAirtimeMs(24, profileWithSf(11)));
+}
+
 // The timeout follows the profile, so a changed coding rate or preamble
 // cannot leave it computed for the old settings.
 void test_loraAirtimeMs_follows_coding_rate() {
@@ -454,6 +462,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_radio_profile_matches_gateway);
   RUN_TEST(test_loraAirtimeMs_typical_json_payload_at_sf9);
   RUN_TEST(test_loraAirtimeMs_follows_coding_rate);
+  RUN_TEST(test_loraAirtimeMs_matches_library_ldro_rule_at_sf11);
   RUN_TEST(test_loraAirtimeMs_follows_preamble_length);
   RUN_TEST(test_loraAirtimeMs_follows_bandwidth);
   RUN_TEST(test_loraAirtimeMs_short_payload_at_sf9);

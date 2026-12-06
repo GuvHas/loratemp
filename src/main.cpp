@@ -40,8 +40,11 @@ const bool BINARY_PAYLOAD = true;
 // include/radio_profile.h, shared with the gateway.
 
 // Power saving options
-// TX power in dBm (2-20, lower = less range but saves battery). 14 dBm is
-// 25 mW, the limit in the 868.0-868.6 MHz sub-band; do not go higher.
+// TX power in dBm at the radio (2-20, lower = less range but saves battery).
+// The 868.0-868.6 MHz sub-band allows 25 mW ERP (14 dBm ERP). ERP is what
+// leaves the antenna relative to a dipole: this setting plus antenna gain
+// in dBd minus cable loss. 14 dBm stays inside it with the stock antenna
+// (about 2 dBi, 0 dBd); lower it by the extra gain of a better antenna.
 const int LORA_TX_POWER = 14;
 const int DISPLAY_EVERY_N = 12;      // Show OLED every Nth boot (12 = ~1hr at 5min sleep). 1 = always
 const int CPU_MHZ = 80;              // CPU frequency (80 is plenty for sensor work, default 240)

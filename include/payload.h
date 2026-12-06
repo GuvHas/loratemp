@@ -81,8 +81,8 @@ uint64_t jitteredSleepMicros(int sleepMinutes, int jitterMaxMs, uint32_t randomV
 
 // Time on air in milliseconds (rounded) for one LoRa packet of payloadLen
 // bytes with the given radio settings, using the Semtech SX127x formula with
-// an explicit header. Low data rate optimisation is applied when a symbol
-// exceeds 16 ms, as the SX127x requires.
+// an explicit header. Low data rate optimisation is on when the symbol time
+// in whole milliseconds exceeds 16, the same rule as the radio library.
 uint32_t loraAirtimeMs(size_t payloadLen, const RadioProfile& radio);
 
 // How long a send may wait for the radio's TX-done signal before it is

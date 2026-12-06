@@ -187,7 +187,13 @@ uint32_t loraAirtimeMs(size_t payloadLen, const RadioProfile& radio) {
   const int crc = radio.crc ? 1 : 0;
   const int implicitHeader = 0;
   double symbolMs = std::ldexp(1.0, sf) * 1000.0 / static_cast<double>(radio.bandwidthHz);
-  int lowDataRate = symbolMs > 16.0 ? 1 : 0;
+  // Low data rate optimisation, decided exactly as Arduino LoRa 0.8.0's
+  // setLdoFlag() does it, in integer milliseconds, so this matches what the
+  // radio really uses. That rounds 16.384 ms (SF11 at 125 kHz) down to 16 and
+  // leaves it off, where the exact symbol time would switch it on.
+  long bwPerChip = radio.bandwidthHz / (1L << sf);
+  long librarySymbolMs = bwPerChip > 0 ? 1000L / bwPerChip : 1000L;
+  int lowDataRate = librarySymbolMs > 16 ? 1 : 0;
   double numerator =
       8.0 * static_cast<double>(payloadLen) - 4.0 * sf + 28.0 + 16.0 * crc - 20.0 * implicitHeader;
   double denominator = 4.0 * (sf - 2 * lowDataRate);
