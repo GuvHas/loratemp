@@ -17,6 +17,7 @@ int formatPayload(char* buf, size_t bufSize, const char* nodeId,
                    const SensorReading& reading, float batteryVoltage,
                    float lowBatteryThreshold, uint32_t bootCount,
                    uint32_t txCount, bool includeSwVersion) {
+  if (buf == nullptr || bufSize == 0) return 0;
   bool lowBat = batteryVoltage < lowBatteryThreshold;
 
   char t_str[8];
@@ -58,12 +59,14 @@ int formatPayload(char* buf, size_t bufSize, const char* nodeId,
                     static_cast<unsigned long>(txCount));
     ok = len > 0 && static_cast<size_t>(len) < bufSize;
     if (!ok) {
-      static const char* fallback = "{\"id\":\"unknown\",\"err\":\"fmt\"}";
-      strncpy(buf, fallback, bufSize);
-      if (bufSize > 0) {
-        buf[bufSize - 1] = '\0';
+      // A truncated literal would be invalid JSON, so it is all or nothing.
+      static constexpr char fallback[] = "{\"id\":\"unknown\",\"err\":\"fmt\"}";
+      if (sizeof(fallback) > bufSize) {
+        buf[0] = '\0';
+        return 0;
       }
-      len = static_cast<int>(strlen(buf));
+      memcpy(buf, fallback, sizeof(fallback));
+      len = static_cast<int>(sizeof(fallback) - 1);
     }
   }
 
