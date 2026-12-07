@@ -104,11 +104,12 @@ long clampLong(long v, long lo, long hi) { return v < lo ? lo : (v > hi ? hi : v
 
 int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorReading& reading,
                 float batteryVoltage, float lowBatteryThreshold, uint32_t bootCount,
-                uint32_t txCount, const char* swVersion) {
+                uint32_t txCount, const char* swVersion, uint32_t sessionId) {
   const uint8_t kMagic = 0xC1;
   const uint8_t kFlagLowBattery = 0x01;
   const uint8_t kFlagSensorError = 0x02;
   const uint8_t kFlagSwPresent = 0x04;
+  const uint8_t kFlagSessionPresent = 0x08;
 
   size_t idLen = nodeId ? strlen(nodeId) : 0;
   if (idLen == 0 || idLen > 255) {
@@ -118,7 +119,8 @@ int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorRe
   if (swLen > 255) {
     swLen = 255;
   }
-  size_t total = 3 + idLen + 11 + (swLen > 0 ? 1 + swLen : 0);
+  const size_t swEnd = 3 + idLen + 11 + (swLen > 0 ? 1 + swLen : 0);
+  size_t total = swEnd + (sessionId != 0 ? 4 : 0);
   if (buf == nullptr || total > bufSize) {
     return -1;
   }
@@ -127,6 +129,7 @@ int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorRe
   if (batteryVoltage < lowBatteryThreshold) flags |= kFlagLowBattery;
   if (!reading.valid) flags |= kFlagSensorError;
   if (swLen > 0) flags |= kFlagSwPresent;
+  if (sessionId != 0) flags |= kFlagSessionPresent;
 
   buf[0] = kMagic;
   buf[1] = flags;
@@ -152,7 +155,23 @@ int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorRe
     p[11] = static_cast<uint8_t>(swLen);
     memcpy(p + 12, swVersion, swLen);
   }
+  if (sessionId != 0) {
+    uint8_t* s = buf + swEnd;
+    s[0] = static_cast<uint8_t>(sessionId);
+    s[1] = static_cast<uint8_t>(sessionId >> 8);
+    s[2] = static_cast<uint8_t>(sessionId >> 16);
+    s[3] = static_cast<uint8_t>(sessionId >> 24);
+  }
   return static_cast<int>(total);
+}
+
+uint32_t pickSessionId(uint32_t current, uint32_t (*draw)()) {
+  if (current != 0) return current;
+  for (int i = 0; i < kSessionDrawAttempts; i++) {
+    uint32_t v = draw();
+    if (v != 0) return v;
+  }
+  return 0;
 }
 
 bool shouldReportVersion(bool versionReported, uint32_t txCount, int sleepMinutes) {

@@ -121,5 +121,6 @@ inline NodeConfig defaultTestConfig() {
       0,           // sleepJitterMs (0 keeps sleep durations exact in tests)
       0,           // randomValue
       false,       // binaryPayload (JSON unless a test opts in)
+      0,           // sessionId (v1 unless a test opts in)
   };
 }

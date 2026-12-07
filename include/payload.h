@@ -40,16 +40,27 @@ int formatPayload(char* buf, size_t bufSize, const char* nodeId,
                    float lowBatteryThreshold, uint32_t bootCount,
                    uint32_t txCount, bool includeSwVersion);
 
-// Builds a version-1 binary frame (layout in loragateway's CLAUDE.md,
-// "Binary frame v1"): 0xC1, flags, id length + id, uint24 boot and seq,
+// Builds a binary frame (layout in loragateway's CLAUDE.md, "Binary frame
+// v1"): 0xC1, flags, id length + id, uint24 boot and seq,
 // int16 t in 0.1 C (0x8000 = null), uint16 h in 0.1 % (0xFFFF = null),
 // uint8 v as (mV - 2000) / 10, then sw as length + ASCII when swVersion is
 // non-null and non-empty. Counters keep their low 24 bits; out-of-range
 // values are clamped. Returns the frame length, or -1 if nodeId is empty or
 // longer than 255 bytes, or the frame does not fit in bufSize.
+//
+// A non-zero sessionId makes it a v2 frame: flag bit 3 and the id as 4
+// little-endian bytes at the end. 0 sends v1 (no session).
 int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorReading& reading,
                 float batteryVoltage, float lowBatteryThreshold, uint32_t bootCount,
-                uint32_t txCount, const char* swVersion);
+                uint32_t txCount, const char* swVersion, uint32_t sessionId = 0);
+
+// v2 session id: drawn once per cold boot (RTC memory reset leaves it 0) and
+// kept through deep sleep, so the gateway can tell a power cycle from an old
+// packet. Returns `current` unchanged when it is already set; otherwise up
+// to kSessionDrawAttempts draws, skipping 0 (reserved). Returns 0 if every
+// draw was 0: that wake sends a v1 frame and the next wake tries again.
+constexpr int kSessionDrawAttempts = 4;
+uint32_t pickSessionId(uint32_t current, uint32_t (*draw)());
 
 // Length of a MAC-derived node id ("n-" + 6 hex digits), without the NUL.
 constexpr size_t kMacNodeIdLength = 8;
