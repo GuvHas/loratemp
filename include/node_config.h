@@ -52,6 +52,37 @@
 #define CRITICAL_SLEEP_MINUTES 60
 #endif
 
+// Middle battery tier (review O2): below this voltage, but above
+// CRITICAL_BAT_VOLTAGE, sleep TIER_SLEEP_MINUTES instead of SLEEP_MINUTES.
+// 0 turns the tier off.
+#ifndef TIER_BAT_VOLTAGE
+#define TIER_BAT_VOLTAGE 3.6f
+#endif
+#ifndef TIER_SLEEP_MINUTES
+#define TIER_SLEEP_MINUTES 10
+#endif
+
+// Send on change (review O1): skip the send when temperature, humidity and
+// battery moved less than these since the last packet that went out, and
+// the gateway still hears from the node at least every HEARTBEAT_MINUTES.
+// Binary frames only (they announce the heartbeat to the gateway, which
+// needs loragateway with the frame extension block). 0 sends every wake.
+#ifndef SEND_ON_CHANGE
+#define SEND_ON_CHANGE 1
+#endif
+#ifndef HEARTBEAT_MINUTES
+#define HEARTBEAT_MINUTES 30
+#endif
+#ifndef DEADBAND_TEMP_C
+#define DEADBAND_TEMP_C 0.2f
+#endif
+#ifndef DEADBAND_HUMIDITY_PCT
+#define DEADBAND_HUMIDITY_PCT 2.0f
+#endif
+#ifndef DEADBAND_VOLTS
+#define DEADBAND_VOLTS 0.05f
+#endif
+
 // The board's battery divider: ADC millivolts times this is the cell voltage.
 #ifndef BAT_DIVIDER_RATIO
 #define BAT_DIVIDER_RATIO 2.0f
@@ -120,4 +151,9 @@ static_assert(SLEEP_MINUTES >= 1, "SLEEP_MINUTES must be at least 1");
 static_assert(CRITICAL_SLEEP_MINUTES >= SLEEP_MINUTES, "critical sleep must not be shorter than normal sleep");
 static_assert(LORA_TX_POWER_DBM >= 2 && LORA_TX_POWER_DBM <= 14,
               "LORA_TX_POWER_DBM: 2 to 14 (25 mW limit in 868.0-868.6 MHz)");
+static_assert(HEARTBEAT_MINUTES >= SLEEP_MINUTES && HEARTBEAT_MINUTES <= 255,
+              "HEARTBEAT_MINUTES: at least SLEEP_MINUTES, at most 255 (sent as one byte)");
+static_assert(CRITICAL_SLEEP_MINUTES <= 255, "CRITICAL_SLEEP_MINUTES is announced as one byte");
+static_assert(TIER_SLEEP_MINUTES >= SLEEP_MINUTES && TIER_SLEEP_MINUTES <= CRITICAL_SLEEP_MINUTES,
+              "TIER_SLEEP_MINUTES: between SLEEP_MINUTES and CRITICAL_SLEEP_MINUTES");
 static_assert(DHT_MAX_RETRIES >= 1 && LORA_MAX_RETRIES >= 1, "at least one attempt");

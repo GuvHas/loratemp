@@ -76,20 +76,28 @@ the pull request and leave it as a manual check for the owner.
    CPU (the settle, DHT retries, the OLED hold) use `IClock::idleMs()`, which
    is light sleep on hardware. Short waits around the radio use `delayMs()`.
 2. Read the battery voltage.
-3. Start the radio. If that fails, sleep without sending.
-4. Increment `txCount`, build the payload, send it, up to 2 attempts. Each
+3. Pick this wake's sleep: `CRITICAL_SLEEP_MINUTES` below
+   `CRITICAL_BAT_VOLTAGE`, `TIER_SLEEP_MINUTES` below `TIER_BAT_VOLTAGE`
+   (O2), else `SLEEP_MINUTES`. With send on change (O1, binary frames and a
+   `NodeRtcState` only), skip the send and sleep when t, h and v all moved
+   less than their deadbands since the last successful send, `err` and
+   `lb` are unchanged, no version or health report is due, and skipping
+   would not stretch the gap past `HEARTBEAT_MINUTES`. A skipped wake never
+   starts the radio and does not increment `txCount`, so the gateway sees
+   no gap in `seq`.
+4. Start the radio. If that fails, sleep without sending.
+5. Increment `txCount`, build the payload, send it, up to 2 attempts. Each
    attempt waits for the radio's TX-done interrupt for at most
    `loraTxTimeoutMs()` (twice the airtime plus 100 ms) and counts as failed
    if it does not arrive. The library's blocking `endPacket()` has no timeout,
    so do not go back to it. The radio is ended (SX127x to sleep) right after
    the attempts, and on the init-failure path, never later: it must not stay
    powered through the display hold.
-5. Show the reading on the display on the first boot, every 12th boot, or
+6. Show the reading on the display on the first boot, every 12th boot, or
    when the sensor or the radio failed. A low battery does not force it: that
    would lengthen every wake when the battery can least afford it.
-6. Deep sleep for `SLEEP_MINUTES`, offset by a random amount up to
-   `SLEEP_JITTER_MS` either way, or for `CRITICAL_SLEEP_MINUTES` when the
-   battery is below `CRITICAL_BAT_VOLTAGE`. The packet is still sent first.
+7. Deep sleep for the minutes picked in step 3, offset by a random amount
+   up to `SLEEP_JITTER_MS` either way. The packet is still sent first.
 
 Node settings (`NODE_ID`, the sleep interval, TX power, ...) are in
 `include/node_config.h`; the shared radio settings are in `include/radio_profile.h`. `NODE_ID` defaults to empty, and
@@ -167,7 +175,9 @@ Frames may end with an extension block (flag bit 4, layout in
 loragateway's CLAUDE.md, "Extension block"). The node adds the reset
 reason (`0x01`) and fault counters (`0x03`) on the sends that carry `sw`
 (first 3 after a reset, then daily) and on the first successful send after
-a counter changed; most frames have none. It needs a gateway with the
+a counter changed. With send on change every frame also carries `0x02`,
+the longest gap until the next send (`HEARTBEAT_MINUTES`, or this wake's
+sleep if longer), which the gateway uses for the node's offline timeout. It needs a gateway with the
 extension block: older ones reject the frame. Flash the gateway first.
 
 Frames carry the v2 session id (flag bit 3, 4 bytes after `sw`), which needs

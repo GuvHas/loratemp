@@ -934,8 +934,180 @@ void test_json_mode_sends_no_extension() {
   TEST_ASSERT_EQUAL('{', payload[0]);
 }
 
+// ---------- Review O2: battery-tiered interval ----------
+
+static uint64_t sleepAt(float volts, float tier) {
+  NodeConfig cfg = defaultTestConfig();  // sleep 5, critical 60 below 3.2
+  cfg.tierBatVoltage = tier;
+  cfg.tierSleepMinutes = 10;
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  power.voltage = volts;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  return clock.sleptMicros;
+}
+
+void test_battery_tier_sleeps_longer_below_tier_voltage() {
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(5), sleepAt(3.90f, 3.6f));
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(10), sleepAt(3.59f, 3.6f));
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(60), sleepAt(3.10f, 3.6f));  // critical wins
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(5), sleepAt(3.59f, 0.0f));   // tier off
+}
+
+// ---------- Review O1: send on change with a heartbeat ----------
+
+struct O1Rig {
+  NodeConfig cfg = defaultTestConfig();
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  FakeRadio radio;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  NodeRtcState rtc;
+  O1Rig() {
+    cfg.binaryPayload = true;
+    cfg.sessionId = 0x01020304u;
+    cfg.sendOnChange = true;
+    cfg.heartbeatMinutes = 30;
+    cfg.deadbandTempC = 0.2f;
+    cfg.deadbandHumidityPct = 2.0f;
+    cfg.deadbandVolts = 0.05f;
+  }
+  // One wake; returns true if it transmitted.
+  bool wake(float t, float h = 55.0f, float v = 3.90f, bool valid = true, bool sendOk = true) {
+    FakeSensor sensor;
+    sensor.queuedReads = {{t, h, valid}, {t, h, valid}};
+    radio = FakeRadio();
+    radio.queuedSendResults = {sendOk, sendOk};
+    power.voltage = v;
+    clock = FakeClock();
+    runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger, &rtc);
+    return radio.sendCalls > 0;
+  }
+};
+
+void test_unchanged_reading_is_not_sent() {
+  O1Rig rig;
+  TEST_ASSERT_TRUE(rig.wake(21.5f));   // nothing sent yet: always send
+  uint32_t seq = rig.txCount;
+  TEST_ASSERT_FALSE(rig.wake(21.6f));  // within 0.2 C
+  TEST_ASSERT_EQUAL(0, rig.radio.beginCalls);  // radio never powered
+  TEST_ASSERT_EQUAL_UINT32(seq, rig.txCount);  // seq only counts sends
+  TEST_ASSERT_EQUAL(1, rig.clock.sleepCalls);
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(5), rig.clock.sleptMicros);
+}
+
+void test_change_beyond_deadband_is_sent() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(21.7f));              // t moved 0.2 C
+  TEST_ASSERT_TRUE(rig.wake(21.7f, 57.0f));       // h moved 2 %
+  TEST_ASSERT_TRUE(rig.wake(21.7f, 57.0f, 3.85f)); // v moved 50 mV
+  TEST_ASSERT_FALSE(rig.wake(21.7f, 57.0f, 3.85f));
+}
+
+void test_deadband_compares_with_last_sent_not_last_read() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_FALSE(rig.wake(21.6f));
+  TEST_ASSERT_TRUE(rig.wake(21.7f));  // creeping drift still gets sent
+}
+
+void test_heartbeat_sends_at_least_every_interval() {
+  O1Rig rig;
+  rig.wake(21.5f);  // sent at minute 0
+  // Wakes at 5, 10, 15, 20, 25 min skip; skipping at 30 would leave a 35
+  // min gap, so the wake at 30 sends.
+  for (int i = 0; i < 5; i++) TEST_ASSERT_FALSE_MESSAGE(rig.wake(21.5f), "skip");
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+  TEST_ASSERT_FALSE(rig.wake(21.5f));
+}
+
+void test_sensor_failure_and_low_battery_change_are_sent() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(21.5f, 55.0f, 3.90f, /*valid=*/false));
+  TEST_ASSERT_FALSE(rig.wake(21.5f, 55.0f, 3.90f, false));  // still failed: no news
+  TEST_ASSERT_TRUE(rig.wake(21.5f));                        // recovered
+  rig.cfg.lowBatVoltage = 3.95f;                            // lb flips at the same voltage
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+}
+
+void test_failed_send_is_retried_next_wake() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(22.0f, 55.0f, 3.90f, true, /*sendOk=*/false));
+  TEST_ASSERT_TRUE(rig.wake(22.0f));  // unchanged since the failed try, still owed
+  TEST_ASSERT_FALSE(rig.wake(22.0f));
+}
+
+void test_version_report_forces_a_send() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  rig.versionReported = false;
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+}
+
+void test_send_on_change_frames_announce_max_interval() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  const std::string& f = rig.radio.sentPayloads[0];
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(f[1]) & 0x10);
+  TEST_ASSERT_EQUAL_STRING("0302011E", hexTail(f, 4).c_str());  // 30 min
+  // On a critical battery the gap is the 60 min sleep, and every wake sends.
+  rig.wake(21.5f, 55.0f, 3.10f);
+  TEST_ASSERT_EQUAL_STRING("0302013C", hexTail(rig.radio.sentPayloads[0], 4).c_str());
+  TEST_ASSERT_TRUE(rig.wake(21.5f, 55.0f, 3.10f));
+}
+
+void test_json_mode_never_skips() {
+  O1Rig rig;
+  rig.cfg.binaryPayload = false;  // JSON cannot announce the interval
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+}
+
+void test_without_rtc_state_every_wake_sends() {
+  NodeConfig cfg = defaultTestConfig();
+  cfg.sendOnChange = true;
+  cfg.binaryPayload = true;
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  TEST_ASSERT_EQUAL(1, radio.sendCalls);
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_battery_tier_sleeps_longer_below_tier_voltage);
+  RUN_TEST(test_unchanged_reading_is_not_sent);
+  RUN_TEST(test_change_beyond_deadband_is_sent);
+  RUN_TEST(test_deadband_compares_with_last_sent_not_last_read);
+  RUN_TEST(test_heartbeat_sends_at_least_every_interval);
+  RUN_TEST(test_sensor_failure_and_low_battery_change_are_sent);
+  RUN_TEST(test_failed_send_is_retried_next_wake);
+  RUN_TEST(test_version_report_forces_a_send);
+  RUN_TEST(test_send_on_change_frames_announce_max_interval);
+  RUN_TEST(test_json_mode_never_skips);
+  RUN_TEST(test_without_rtc_state_every_wake_sends);
   RUN_TEST(test_first_sends_after_reset_carry_health);
   RUN_TEST(test_steady_wakes_carry_no_extension);
   RUN_TEST(test_changed_counters_are_reported_once);

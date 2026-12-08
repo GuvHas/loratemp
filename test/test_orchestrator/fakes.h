@@ -122,5 +122,7 @@ inline NodeConfig defaultTestConfig() {
   cfg.randomValue = 0;
   cfg.binaryPayload = false;  // JSON unless a test opts in
   cfg.sessionId = 0;          // v1 unless a test opts in
+  cfg.sendOnChange = false;   // every wake sends unless a test opts in
+  cfg.tierBatVoltage = 0.0f;  // no middle battery tier unless a test opts in
   return cfg;
 }
