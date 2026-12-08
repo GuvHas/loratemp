@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace {
 
@@ -20,7 +21,8 @@ void goToSleep(const NodeConfig& cfg, IClock& clock, IDisplay& display, bool dis
 
 NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount,
                      bool& versionReported, ISensor& sensor, ILoRaRadio& radio,
-                     IDisplay& display, IPower& power, IClock& clock, ILogger& logger) {
+                     IDisplay& display, IPower& power, IClock& clock, ILogger& logger,
+                     NodeRtcState* rtc) {
   NodeOutcome outcome{};
   outcome.payload[0] = '\0';
 
@@ -35,6 +37,10 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   SensorReading reading{0.0f, 0.0f, false};
   for (int attempt = 0; attempt < cfg.dhtMaxRetries; attempt++) {
     reading = sensor.read();
+    if (reading.valid && !isPlausibleReading(reading)) {
+      logger.log("DHT read out of range, discarded");
+      reading.valid = false;
+    }
     if (reading.valid) {
       break;
     }
@@ -48,7 +54,14 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   }
 
   float voltage = power.readBatteryVoltage();
-  bool lowBat = voltage < cfg.lowBatVoltage;
+  bool lowBat = rtc ? lowBatteryWithHysteresis(rtc->lowBattery, voltage, cfg.lowBatVoltage,
+                                               cfg.lowBatClearVoltage)
+                    : voltage < cfg.lowBatVoltage;
+  if (rtc) rtc->lowBattery = lowBat;
+  // formatPayload() and encodeFrame() set lb from `voltage < threshold`.
+  // This threshold makes that comparison give lowBat, hysteresis included.
+  const float lbThreshold =
+      lowBat ? std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity();
   bool criticalBat = voltage < cfg.criticalBatVoltage;
   if (criticalBat) {
     logger.log("Battery critical, sleeping longer");
@@ -74,7 +87,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   int frameLen = -1;
   if (cfg.binaryPayload) {
     frameLen = encodeFrame(packet, sizeof(packet), cfg.nodeId, reading, voltage,
-                           cfg.lowBatVoltage, bootCount, txCount,
+                           lbThreshold, bootCount, txCount,
                            reportVersion ? nodeFirmwareVersion() : nullptr, cfg.sessionId);
   }
   if (frameLen > 0) {
@@ -91,7 +104,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
     // JSON, also the fallback if a binary frame cannot be built (an id
     // longer than 255 bytes): formatPayload() always produces something.
     int len = formatPayload(outcome.payload, sizeof(outcome.payload), cfg.nodeId, reading,
-                            voltage, cfg.lowBatVoltage, bootCount, txCount, reportVersion);
+                            voltage, lbThreshold, bootCount, txCount, reportVersion);
     packetLen = len > 0 ? static_cast<size_t>(len) : 0;
     memcpy(packet, outcome.payload, packetLen);
   }

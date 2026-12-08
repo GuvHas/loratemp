@@ -37,9 +37,13 @@ fresh start.
 ### Battery handling
 
 - **Low battery** (`lb: 1`, shown as "Low Battery" in Home Assistant) below
-  3.5 V on the calibrated reading.
+  3.5 V on the calibrated reading. It clears only above 3.55 V, so it does
+  not flap while the voltage wobbles around 3.5 V.
 - **Critical battery** below 3.3 V: the node still sends its reading, then
   sleeps 60 minutes instead of 5 to protect a nearly empty LiPo.
+
+A DHT22 read outside -40 to 80 °C or 0 to 100 % is treated as a failed
+read and retried, so a glitch does not reach Home Assistant as a spike.
 
 ## Packet format
 
@@ -147,6 +151,7 @@ sense, such as TX power above 14 dBm.
 | `SLEEP_MINUTES` | 5 | Time between readings |
 | `SLEEP_JITTER_MS` | 5000 | Random offset applied to each sleep, ± |
 | `LOW_BAT_VOLTAGE` | 3.5 | Below this the packet carries `lb: 1` |
+| `LOW_BAT_CLEAR_VOLTAGE` | 3.55 | Once set, `lb` clears only above this |
 | `CRITICAL_BAT_VOLTAGE` | 3.3 | Below this the node sleeps `CRITICAL_SLEEP_MINUTES` |
 | `CRITICAL_SLEEP_MINUTES` | 60 | Sleep time on a critical battery |
 | `BAT_DIVIDER_RATIO` | 2.0 | Battery divider on the board |

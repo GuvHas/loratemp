@@ -54,6 +54,8 @@ RTC_DATA_ATTR bool versionReported = false;
 // once on that wake and kept through deep sleep. A new value tells the
 // gateway the node lost power even if its first packet was missed.
 RTC_DATA_ATTR uint32_t sessionId = 0;
+// runNode()'s other cross-wake state (low-battery hysteresis, ...).
+RTC_DATA_ATTR NodeRtcState rtcState;
 
 static uint32_t hardwareRandom() { return esp_random(); }
 
@@ -143,7 +145,8 @@ void setup() {
   // runNode() emits its own diagnostics (via logger) before it sleeps, since
   // clock.deepSleep() never returns on real hardware — anything logged here
   // after the call would never actually run.
-  runNode(cfg, bootCount, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  runNode(cfg, bootCount, txCount, versionReported, sensor, radio, display, power, clock, logger,
+          &rtcState);
 }
 
 void loop() {

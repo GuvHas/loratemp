@@ -71,7 +71,8 @@ the pull request and leave it as a manual check for the owner.
 `setup()` increments `bootCount`, builds the adapters and calls `runNode()`:
 
 1. Wait `dhtSettleDelayMs` for the DHT22 (it is not always powered), then
-   read it, up to 2 attempts 2 s apart. Waits that need time but not the
+   read it, up to 2 attempts 2 s apart. A read outside the DHT22's range
+   (-40 to 80 °C, 0 to 100 %, `isPlausibleReading()`) counts as failed. Waits that need time but not the
    CPU (the settle, DHT retries, the OLED hold) use `IClock::idleMs()`, which
    is light sleep on hardware. Short waits around the radio use `delayMs()`.
 2. Read the battery voltage.
@@ -99,7 +100,8 @@ the gateway (`/devices`), not on the node.
 
 ## State that survives deep sleep
 
-`bootCount`, `txCount`, `versionReported` and `sessionId` are `RTC_DATA_ATTR`.
+`bootCount`, `txCount`, `versionReported`, `sessionId` and `rtcState`
+(`NodeRtcState`: the low-battery flag for its hysteresis) are `RTC_DATA_ATTR`.
 They survive deep sleep and reset only when the node loses power or is flashed.
 
 `sessionId` (v2) is drawn once on the first wake after that, by
@@ -126,7 +128,8 @@ first.
 
 - `id` is the resolved node id, `n-xxxxxx` unless a fixed `NODE_ID` is set.
 - `t` and `h` are `null` and `err` is `"dht"` when the sensor read failed.
-- `seq` is `txCount`. `lb` is 1 when the battery is below `LOW_BAT_VOLTAGE`.
+- `seq` is `txCount`. `lb` is 1 when the battery is below `LOW_BAT_VOLTAGE`,
+  and stays 1 until it is above `LOW_BAT_CLEAR_VOLTAGE` (hysteresis).
 - `sw` is `NODE_FW_VERSION`. `shouldReportVersion()` decides when it goes
   out: on every send while `versionReported` is false (the flag is set only
   after a send carrying it succeeds), on the first 3 sends after power-up, and
