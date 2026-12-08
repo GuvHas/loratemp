@@ -5,9 +5,10 @@
 
 namespace {
 
-void goToSleep(const NodeConfig& cfg, IClock& clock, ILoRaRadio& radio, IDisplay& display,
-               bool displayed, bool criticalBattery) {
-  radio.end();
+// The radio is already off by now: runNode() ends it as soon as it is done
+// with it, so the SX127x does not stay powered through the display hold.
+void goToSleep(const NodeConfig& cfg, IClock& clock, IDisplay& display, bool displayed,
+               bool criticalBattery) {
   if (displayed) {
     display.off();
   }
@@ -54,9 +55,10 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   }
 
   if (!radio.begin()) {
+    radio.end();  // clean up a partial initialization
     logger.log("LoRa Init Failed!");
     outcome.displayed = showDisplay;
-    goToSleep(cfg, clock, radio, display, showDisplay, criticalBat);
+    goToSleep(cfg, clock, display, showDisplay, criticalBat);
     return outcome;
   }
 
@@ -108,6 +110,8 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
       clock.delayMs(cfg.loraRetryDelayMs);
     }
   }
+  // Done with the radio: power it down before the display hold.
+  radio.end();
   outcome.loraOk = sent;
   if (!outcome.loraOk) {
     logger.log("LoRa TX failed after retries!");
@@ -130,6 +134,6 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
     clock.idleMs(cfg.displaySeconds * 1000);
   }
 
-  goToSleep(cfg, clock, radio, display, showDisplay, criticalBat);
+  goToSleep(cfg, clock, display, showDisplay, criticalBat);
   return outcome;
 }

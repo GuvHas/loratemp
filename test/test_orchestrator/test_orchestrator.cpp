@@ -8,6 +8,23 @@
 void setUp() {}
 void tearDown() {}
 
+// Records how many idles the clock had seen when the radio was shut down,
+// to check the radio is off before the display hold.
+class OrderedRadio : public FakeRadio {
+ public:
+  explicit OrderedRadio(FakeClock& clock) : clock_(clock) {}
+  void end() override {
+    FakeRadio::end();
+    idlesAtEnd = static_cast<int>(clock_.idlesMs.size());
+    sleptAtEnd = clock_.sleepCalls;
+  }
+  int idlesAtEnd = -1;
+  int sleptAtEnd = -1;
+
+ private:
+  FakeClock& clock_;
+};
+
 // ---------- DHT read retries ----------
 
 void test_dht_succeeds_on_first_attempt() {
@@ -183,6 +200,54 @@ void test_lora_send_fails_after_all_retries() {
   TEST_ASSERT_TRUE(outcome.displayed);
   TEST_ASSERT_FALSE(display.lastSent);
   TEST_ASSERT_EQUAL_STRING("LoRa TX failed after retries!", logger.messages.back().c_str());
+}
+
+// Audit 2026-12-07: the SX127x stayed powered in its post-TX state through
+// the 2 s display hold, because radio.end() only ran in goToSleep(). It now
+// ends right after the transmit attempts, exactly once.
+void test_radio_ends_before_display_hold() {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeClock clock;
+  OrderedRadio radio(clock);
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+
+  NodeOutcome outcome = runNode(cfg, /*bootCount=*/1, txCount, versionReported, sensor, radio,
+                                display, power, clock, logger);
+
+  TEST_ASSERT_TRUE(outcome.displayed);  // first boot shows the display
+  TEST_ASSERT_EQUAL(1, radio.endCalls);
+  // Only the DHT settle idle had happened; the display hold came after.
+  TEST_ASSERT_EQUAL(1, radio.idlesAtEnd);
+  TEST_ASSERT_EQUAL(2, (int)clock.idlesMs.size());
+  TEST_ASSERT_EQUAL(0, radio.sleptAtEnd);
+}
+
+void test_radio_ends_once_when_init_fails() {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeClock clock;
+  OrderedRadio radio(clock);
+  radio.beginResult = false;
+  FakeDisplay display;
+  FakePower power;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+
+  runNode(cfg, /*bootCount=*/1, txCount, versionReported, sensor, radio, display, power, clock,
+          logger);
+
+  TEST_ASSERT_EQUAL(1, radio.endCalls);
+  TEST_ASSERT_EQUAL(0, radio.sleptAtEnd);
+  TEST_ASSERT_EQUAL(1, clock.sleepCalls);
 }
 
 // ---------- Cold-boot firmware version reporting ----------
@@ -729,6 +794,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_sleep_called_exactly_once_when_lora_send_fails);
   RUN_TEST(test_sleep_called_exactly_once_when_lora_init_fails);
   RUN_TEST(test_binary_mode_appends_session_id);
+  RUN_TEST(test_radio_ends_before_display_hold);
+  RUN_TEST(test_radio_ends_once_when_init_fails);
 
   return UNITY_END();
 }
