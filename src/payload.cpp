@@ -107,12 +107,14 @@ long clampLong(long v, long lo, long hi) { return v < lo ? lo : (v > hi ? hi : v
 
 int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorReading& reading,
                 float batteryVoltage, float lowBatteryThreshold, uint32_t bootCount,
-                uint32_t txCount, const char* swVersion, uint32_t sessionId) {
+                uint32_t txCount, const char* swVersion, uint32_t sessionId,
+                const FrameExtension* ext) {
   const uint8_t kMagic = 0xC1;
   const uint8_t kFlagLowBattery = 0x01;
   const uint8_t kFlagSensorError = 0x02;
   const uint8_t kFlagSwPresent = 0x04;
   const uint8_t kFlagSessionPresent = 0x08;
+  const uint8_t kFlagExtension = 0x10;
 
   size_t idLen = nodeId ? strlen(nodeId) : 0;
   if (idLen == 0 || idLen > 255) {
@@ -123,7 +125,15 @@ int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorRe
     swLen = 255;
   }
   const size_t swEnd = 3 + idLen + 11 + (swLen > 0 ? 1 + swLen : 0);
-  size_t total = swEnd + (sessionId != 0 ? 4 : 0);
+  const size_t extStart = swEnd + (sessionId != 0 ? 4 : 0);
+  const bool hasExt = ext != nullptr && !ext->empty();
+  size_t extLen = 0;
+  if (hasExt) {
+    if (ext->resetReason >= 0) extLen += 3;
+    if (ext->hasFaults) extLen += 5;
+    if (ext->maxIntervalMin > 0) extLen += 3;
+  }
+  size_t total = extStart + (hasExt ? 1 + extLen : 0);
   if (buf == nullptr || total > bufSize) {
     return -1;
   }
@@ -133,6 +143,7 @@ int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorRe
   if (!reading.valid) flags |= kFlagSensorError;
   if (swLen > 0) flags |= kFlagSwPresent;
   if (sessionId != 0) flags |= kFlagSessionPresent;
+  if (hasExt) flags |= kFlagExtension;
 
   buf[0] = kMagic;
   buf[1] = flags;
@@ -164,6 +175,27 @@ int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorRe
     s[1] = static_cast<uint8_t>(sessionId >> 8);
     s[2] = static_cast<uint8_t>(sessionId >> 16);
     s[3] = static_cast<uint8_t>(sessionId >> 24);
+  }
+  if (hasExt) {
+    uint8_t* e = buf + extStart;
+    *e++ = static_cast<uint8_t>(extLen);
+    if (ext->resetReason >= 0) {
+      *e++ = 0x01;
+      *e++ = 1;
+      *e++ = static_cast<uint8_t>(ext->resetReason);
+    }
+    if (ext->hasFaults) {
+      *e++ = 0x03;
+      *e++ = 3;
+      *e++ = ext->faults.watchdogResets;
+      *e++ = ext->faults.brownouts;
+      *e++ = ext->faults.radioInitFailures;
+    }
+    if (ext->maxIntervalMin > 0) {
+      *e++ = 0x02;
+      *e++ = 1;
+      *e++ = ext->maxIntervalMin;
+    }
   }
   return static_cast<int>(total);
 }
@@ -244,4 +276,33 @@ bool isPlausibleReading(const SensorReading& reading) {
 bool lowBatteryWithHysteresis(bool wasLow, float voltage, float setBelow, float clearAbove) {
   if (wasLow && clearAbove > setBelow) return voltage <= clearAbove;
   return voltage < setBelow;
+}
+
+namespace {
+void bump(uint8_t& counter) {
+  if (counter < 255) counter++;
+}
+}  // namespace
+
+void noteReset(NodeFaultState& state, int resetReason) {
+  if (resetReason == kResetDeepSleep && state.magic == kFaultStateMagic) return;
+  if (resetReason == kResetPowerOn || state.magic != kFaultStateMagic) {
+    state = NodeFaultState{};
+    state.magic = kFaultStateMagic;
+  }
+  if (resetReason == kResetDeepSleep) return;  // garbage state, now cleared
+  state.lastResetReason = static_cast<uint8_t>(resetReason);
+  switch (resetReason) {
+    case kResetPanic:
+    case kResetIntWdt:
+    case kResetTaskWdt:
+    case kResetOtherWdt:
+      bump(state.counts.watchdogResets);
+      break;
+    case kResetBrownout:
+      bump(state.counts.brownouts);
+      break;
+    default:
+      break;
+  }
 }

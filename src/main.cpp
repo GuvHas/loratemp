@@ -3,6 +3,7 @@
 #include <esp_bt.h>
 #include <bootloader_random.h>
 #include <esp_random.h>
+#include <esp_system.h>
 #include <esp_task_wdt.h>
 
 #include "hal_esp32.h"
@@ -56,6 +57,11 @@ RTC_DATA_ATTR bool versionReported = false;
 RTC_DATA_ATTR uint32_t sessionId = 0;
 // runNode()'s other cross-wake state (low-battery hysteresis, ...).
 RTC_DATA_ATTR NodeRtcState rtcState;
+// Review A2: why the node last reset and how often it hit a watchdog, a
+// brownout or a radio-init failure. RTC_NOINIT survives those resets
+// (RTC_DATA_ATTR above does not); noteReset() starts it over after a
+// power-on, when it holds garbage.
+RTC_NOINIT_ATTR NodeFaultState faultState;
 
 static uint32_t hardwareRandom() { return esp_random(); }
 
@@ -121,6 +127,7 @@ void setup() {
   analogReadResolution(12);
   analogSetPinAttenuation(BAT_PIN, ADC_11db);
 
+  noteReset(faultState, static_cast<int>(esp_reset_reason()));
   bootCount++;
   static char macNodeId[kMacNodeIdLength + 1];
   const char* nodeId = resolveNodeId(NodeId, ESP.getEfuseMac(), macNodeId, sizeof(macNodeId));
@@ -146,7 +153,7 @@ void setup() {
   // clock.deepSleep() never returns on real hardware — anything logged here
   // after the call would never actually run.
   runNode(cfg, bootCount, txCount, versionReported, sensor, radio, display, power, clock, logger,
-          &rtcState);
+          &rtcState, &faultState);
 }
 
 void loop() {

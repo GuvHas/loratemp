@@ -113,6 +113,15 @@ so it comes before the battery ADC is configured; do not move ADC setup
 above it. `pickSessionId()` skips 0 (reserved); if every draw is 0 the wake
 sends a v1 frame and the next wake tries again.
 
+`faultState` (`NodeFaultState`, review A2) is `RTC_NOINIT_ATTR`: it
+survives watchdog resets, panics and brownouts, which re-initialise
+`RTC_DATA_ATTR`. `noteReset()` runs on every wake with
+`esp_reset_reason()`: after a power-on (or a bad magic, since NOINIT holds
+garbage then) it starts over; on a deep-sleep wake it changes nothing;
+otherwise it records the reason and counts watchdog/panic resets and
+brownouts. `runNode()` counts radio-init failures. The struct must stay
+trivial (a `static_assert` checks): a constructor would wipe it at boot.
+
 `bootCount` is incremented before it is used, so the first packet after a power
 loss carries `boot: 1`. The gateway depends on this: it treats `boot == 1` as a
 cold boot and resets its duplicate filter for v1 nodes; v2 nodes are
@@ -154,7 +163,14 @@ vectors in `test/test_payload/test_payload.cpp` are copied from loragateway's
 `test_parser.cpp`; change both together. The gateway accepts both formats,
 so `-D BINARY_PAYLOAD=0` goes back to JSON (which has no session id).
 
-Frames carry the v2 session id (flag bit 3, 4 bytes at the end), which needs
+Frames may end with an extension block (flag bit 4, layout in
+loragateway's CLAUDE.md, "Extension block"). The node adds the reset
+reason (`0x01`) and fault counters (`0x03`) on the sends that carry `sw`
+(first 3 after a reset, then daily) and on the first successful send after
+a counter changed; most frames have none. It needs a gateway with the
+extension block: older ones reject the frame. Flash the gateway first.
+
+Frames carry the v2 session id (flag bit 3, 4 bytes after `sw`), which needs
 loragateway with v2 support: older gateways reject the longer frame. Flash
 the gateway first. A node reflashed back to v1 firmware must be removed and
 re-approved on the gateway's `/devices` page. `ILoRaRadio::send()` takes
