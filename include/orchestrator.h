@@ -37,6 +37,17 @@ struct NodeConfig {
   bool binaryPayload = BINARY_PAYLOAD != 0;
   // v2 session id for binary frames (see pickSessionId()); 0 sends v1.
   uint32_t sessionId = 0;
+  // O2: below tierBatVoltage (and above criticalBatVoltage) sleep
+  // tierSleepMinutes. 0 turns the tier off.
+  float tierBatVoltage = TIER_BAT_VOLTAGE;
+  int tierSleepMinutes = TIER_SLEEP_MINUTES;
+  // O1: skip unchanged readings, send at least every heartbeatMinutes.
+  // Needs binaryPayload and a NodeRtcState; otherwise every wake sends.
+  bool sendOnChange = SEND_ON_CHANGE != 0;
+  int heartbeatMinutes = HEARTBEAT_MINUTES;
+  float deadbandTempC = DEADBAND_TEMP_C;
+  float deadbandHumidityPct = DEADBAND_HUMIDITY_PCT;
+  float deadbandVolts = DEADBAND_VOLTS;
 };
 
 // State runNode() keeps across deep sleep (RTC_DATA_ATTR in main.cpp).
@@ -44,11 +55,23 @@ struct NodeConfig {
 struct NodeRtcState {
   // The low-battery flag of the last wake, for the hysteresis.
   bool lowBattery = false;
+  // Send on change (O1): what the last successful send carried, and the
+  // minutes slept since then (lastSleepMinutes is added on each wake).
+  bool hasLastSent = false;
+  bool lastSentValid = false;
+  bool lastSentLowBattery = false;
+  float lastSentTempC = 0.0f;
+  float lastSentHumidityPct = 0.0f;
+  float lastSentVolts = 0.0f;
+  uint32_t minutesSinceSend = 0;
+  uint32_t lastSleepMinutes = 0;
 };
 
 struct NodeOutcome {
   bool dhtOk;
   bool loraOk;
+  // True when send-on-change skipped this wake's send (radio never started).
+  bool skipped;
   bool displayed;
   // What was sent, as text: the JSON payload, or "frame " plus the binary
   // frame in hex. Used for logging and tests.
