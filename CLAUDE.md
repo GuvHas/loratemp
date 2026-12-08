@@ -98,13 +98,24 @@ the gateway (`/devices`), not on the node.
 
 ## State that survives deep sleep
 
-`bootCount`, `txCount` and `versionReported` are `RTC_DATA_ATTR`. They survive
-deep sleep and reset only when the node loses power or is flashed.
+`bootCount`, `txCount`, `versionReported` and `sessionId` are `RTC_DATA_ATTR`.
+They survive deep sleep and reset only when the node loses power or is flashed.
+
+`sessionId` (v2) is drawn once on the first wake after that, by
+`drawSessionIdIfNeeded()` in `main.cpp`, and sent in every binary frame. With
+WiFi and Bluetooth off, `esp_random()` is only pseudo-random, so the draw
+runs inside `bootloader_random_enable()` / `bootloader_random_disable()`
+(ESP-IDF's SAR ADC entropy source). That window must not overlap any ADC use,
+so it comes before the battery ADC is configured; do not move ADC setup
+above it. `pickSessionId()` skips 0 (reserved); if every draw is 0 the wake
+sends a v1 frame and the next wake tries again.
 
 `bootCount` is incremented before it is used, so the first packet after a power
 loss carries `boot: 1`. The gateway depends on this: it treats `boot == 1` as a
-cold boot and resets its duplicate filter for the node. Do not change the
-increment order without changing the gateway first.
+cold boot and resets its duplicate filter for v1 nodes; v2 nodes are
+recognised by a new `sessionId` instead, so a missed first packet no longer
+matters. Do not change the increment order without changing the gateway
+first.
 
 ## Payload contract with loragateway
 
@@ -137,7 +148,12 @@ reading instead of ~83, about 206 ms on air at SF9 instead of 472 ms. The
 layout is defined in loragateway's CLAUDE.md ("Binary frame v1"). The hex
 vectors in `test/test_payload/test_payload.cpp` are copied from loragateway's
 `test_parser.cpp`; change both together. The gateway accepts both formats,
-so `BINARY_PAYLOAD = false` goes back to JSON. `ILoRaRadio::send()` takes
+so `BINARY_PAYLOAD = false` goes back to JSON (which has no session id).
+
+Frames carry the v2 session id (flag bit 3, 4 bytes at the end), which needs
+loragateway with v2 support: older gateways reject the longer frame. Flash
+the gateway first. A node reflashed back to v1 firmware must be removed and
+re-approved on the gateway's `/devices` page. `ILoRaRadio::send()` takes
 bytes and a length because a frame contains NULs.
 
 Radio settings must match the gateway exactly. They live in

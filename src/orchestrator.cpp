@@ -75,7 +75,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   if (cfg.binaryPayload) {
     frameLen = encodeFrame(packet, sizeof(packet), cfg.nodeId, reading, voltage,
                            cfg.lowBatVoltage, bootCount, txCount,
-                           reportVersion ? nodeFirmwareVersion() : nullptr);
+                           reportVersion ? nodeFirmwareVersion() : nullptr, cfg.sessionId);
   }
   if (frameLen > 0) {
     packetLen = static_cast<size_t>(frameLen);

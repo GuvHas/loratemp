@@ -432,6 +432,32 @@ void test_binary_mode_sends_frame_bytes() {
   TEST_ASSERT_TRUE(logger.messages[0].rfind("Sending: frame C1000854657374", 0) == 0);
 }
 
+// v2: with a session id in the config, the binary frame carries it (flag
+// bit 3, 4 bytes little-endian at the end).
+void test_binary_mode_appends_session_id() {
+  NodeConfig cfg = defaultTestConfig();
+  cfg.binaryPayload = true;
+  cfg.sessionId = 0xA1B2C3D4u;
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+
+  runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger);
+
+  const std::string& frame = radio.sentPayloads[0];
+  TEST_ASSERT_EQUAL(3 + 8 + 11 + 4, (int)frame.size());
+  TEST_ASSERT_EQUAL(0x08, (uint8_t)frame[1] & 0x08);
+  TEST_ASSERT_EQUAL(0xD4, (uint8_t)frame[frame.size() - 4]);
+  TEST_ASSERT_EQUAL(0xA1, (uint8_t)frame[frame.size() - 1]);
+}
+
 void test_binary_mode_includes_sw_and_marks_it_reported() {
   NodeConfig cfg = defaultTestConfig();
   cfg.binaryPayload = true;
@@ -767,6 +793,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_sleep_called_exactly_once_when_dht_fails);
   RUN_TEST(test_sleep_called_exactly_once_when_lora_send_fails);
   RUN_TEST(test_sleep_called_exactly_once_when_lora_init_fails);
+  RUN_TEST(test_binary_mode_appends_session_id);
   RUN_TEST(test_radio_ends_before_display_hold);
   RUN_TEST(test_radio_ends_once_when_init_fails);
 

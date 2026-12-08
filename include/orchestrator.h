@@ -29,6 +29,8 @@ struct NodeConfig {
   // Send the compact binary frame (see encodeFrame()) instead of JSON. The
   // gateway must already decode it (loragateway #29 or later).
   bool binaryPayload;
+  // v2 session id for binary frames (see pickSessionId()); 0 sends v1.
+  uint32_t sessionId;
 };
 
 struct NodeOutcome {

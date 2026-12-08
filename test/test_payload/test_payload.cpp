@@ -1,5 +1,7 @@
 #include <unity.h>
 
+#include <vector>
+
 #include <cstring>
 #include <string>
 
@@ -317,6 +319,59 @@ void test_encodeFrame_matches_gateway_dht_fail_low_bat_sw_vector() {
       hexOf(buf, len).c_str());
 }
 
+// v2 (flag bit 3): golden vectors copied from loragateway's test_parser.cpp
+// (kVectorHealthyV2, kVectorDhtFailLowBatSwV2), session id 0x12345678.
+void test_encodeFrame_matches_gateway_v2_vectors() {
+  uint8_t buf[64];
+  SensorReading ok{21.5f, 55.2f, true};
+  int len = encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.90f, 3.5f, 7, 4, nullptr, 0x12345678u);
+  TEST_ASSERT_EQUAL(28, len);
+  TEST_ASSERT_EQUAL_STRING(
+      stripSpaces("C1 08 0A 47617261676554656D70 070000 040000 D700 2802 BE 78563412").c_str(),
+      hexOf(buf, len).c_str());
+
+  SensorReading bad{0.0f, 0.0f, false};
+  len = encodeFrame(buf, sizeof(buf), "ToolroomTemp", bad, 3.25f, 3.5f, 1, 1, "49a521c", 0x12345678u);
+  TEST_ASSERT_EQUAL(38, len);
+  TEST_ASSERT_EQUAL_STRING(
+      stripSpaces("C1 0F 0C 546F6F6C726F6F6D54656D70 010000 010000 0080 FFFF 7D 07 34396135323163 78563412")
+          .c_str(),
+      hexOf(buf, len).c_str());
+}
+
+void test_encodeFrame_v2_needs_room_for_session() {
+  uint8_t buf[27];  // v1 GarageTemp frame is 24 bytes, v2 is 28
+  SensorReading ok{21.5f, 55.2f, true};
+  TEST_ASSERT_EQUAL(-1, encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.9f, 3.5f, 7, 4, nullptr, 1u));
+  TEST_ASSERT_EQUAL(24, encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.9f, 3.5f, 7, 4, nullptr, 0u));
+}
+
+// ---------- session id ----------
+
+static std::vector<uint32_t> g_draws;
+static size_t g_drawIndex = 0;
+static uint32_t fakeDraw() {
+  uint32_t v = g_drawIndex < g_draws.size() ? g_draws[g_drawIndex] : 0;
+  g_drawIndex++;
+  return v;
+}
+
+void test_pickSessionId_keeps_existing_and_retries_zero() {
+  g_draws = {7};
+  g_drawIndex = 0;
+  TEST_ASSERT_EQUAL_HEX32(0xABCD, pickSessionId(0xABCD, fakeDraw));  // kept through deep sleep
+  TEST_ASSERT_EQUAL(0, (int)g_drawIndex);                            // no draw at all
+
+  g_draws = {0, 0, 0x5150};
+  g_drawIndex = 0;
+  TEST_ASSERT_EQUAL_HEX32(0x5150, pickSessionId(0, fakeDraw));
+
+  g_draws = {};
+  g_drawIndex = 0;
+  TEST_ASSERT_EQUAL_HEX32(0, pickSessionId(0, fakeDraw));  // all zero: v1 frame this wake
+  TEST_ASSERT_EQUAL(kSessionDrawAttempts, (int)g_drawIndex);
+}
+
 void test_encodeFrame_matches_gateway_negative_temp_and_24bit_vector() {
   uint8_t buf[64];
   SensorReading r{-12.5f, 0.0f, true};
@@ -458,6 +513,9 @@ int main(int argc, char** argv) {
   RUN_TEST(test_sleepMicros_converts_minutes_to_micros);
 
   RUN_TEST(test_encodeFrame_matches_gateway_healthy_vector);
+  RUN_TEST(test_encodeFrame_matches_gateway_v2_vectors);
+  RUN_TEST(test_encodeFrame_v2_needs_room_for_session);
+  RUN_TEST(test_pickSessionId_keeps_existing_and_retries_zero);
   RUN_TEST(test_encodeFrame_matches_gateway_dht_fail_low_bat_sw_vector);
   RUN_TEST(test_encodeFrame_matches_gateway_negative_temp_and_24bit_vector);
   RUN_TEST(test_encodeFrame_counters_wrap_to_24_bits);

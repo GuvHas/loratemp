@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_bt.h>
+#include <bootloader_random.h>
+#include <esp_random.h>
 #include <esp_task_wdt.h>
 
 #include "hal_esp32.h"
@@ -89,6 +91,25 @@ RTC_DATA_ATTR uint32_t txCount = 0;
 // the counters above. Tracks whether the gateway has actually received this
 // node's firmware version yet -- see runNode()'s doc comment.
 RTC_DATA_ATTR bool versionReported = false;
+// v2 session id (see pickSessionId()): 0 after a power loss or flash, drawn
+// once on that wake and kept through deep sleep. A new value tells the
+// gateway the node lost power even if its first packet was missed.
+RTC_DATA_ATTR uint32_t sessionId = 0;
+
+static uint32_t hardwareRandom() { return esp_random(); }
+
+// With WiFi and Bluetooth off, esp_random() is only pseudo-random. ESP-IDF's
+// documented way to get true entropy without RF is the SAR ADC noise source:
+// bootloader_random_enable(), draw, bootloader_random_disable(). It must not
+// overlap any ADC use, so this runs before the battery ADC is configured,
+// and only on the wake that needs a new id.
+static void drawSessionIdIfNeeded() {
+  if (sessionId != 0) return;
+  bootloader_random_enable();
+  delayMicroseconds(200);  // let ADC noise mix into the RNG before drawing
+  sessionId = pickSessionId(0, hardwareRandom);
+  bootloader_random_disable();
+}
 
 // With WiFi and Bluetooth off, the hardware RNG has no RF entropy source and
 // esp_random() is only pseudo-random. Mixing in this chip's MAC guarantees
@@ -131,6 +152,9 @@ void setup() {
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
 
+  // Before any ADC use: the entropy source borrows the SAR ADC.
+  drawSessionIdIfNeeded();
+
   // Standard analog read setup
   analogReadResolution(12);
   analogSetPinAttenuation(BAT_PIN, ADC_11db);
@@ -165,6 +189,7 @@ void setup() {
       SLEEP_JITTER_MS,         // sleepJitterMs
       wakeRandom(),            // randomValue
       BINARY_PAYLOAD,          // binaryPayload
+      sessionId,               // sessionId (v2 frames; see drawSessionIdIfNeeded())
   };
 
   // runNode() emits its own diagnostics (via logger) before it sleeps, since
