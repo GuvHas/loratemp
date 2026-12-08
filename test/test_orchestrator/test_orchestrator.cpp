@@ -1095,8 +1095,66 @@ void test_without_rtc_state_every_wake_sends() {
   TEST_ASSERT_EQUAL(1, radio.sendCalls);
 }
 
+// ---------- Review O8: log levels ----------
+
+void test_failures_are_logged_as_errors() {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;  // no queued reads: every DHT read fails
+  FakeRadio radio;
+  radio.queuedSendResults = {false, false};
+  FakeDisplay display;
+  FakePower power;
+  power.voltage = 3.1f;  // critical
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+  runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  TEST_ASSERT_EQUAL(3, (int)logger.errors.size());
+  TEST_ASSERT_EQUAL_STRING("DHT Read Failed after retries!", logger.errors[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("Battery critical, sleeping longer", logger.errors[1].c_str());
+  TEST_ASSERT_EQUAL_STRING("LoRa TX failed after retries!", logger.errors[2].c_str());
+}
+
+void test_radio_init_failure_is_an_error() {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.beginResult = false;
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+  runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  TEST_ASSERT_EQUAL(1, (int)logger.errors.size());
+  TEST_ASSERT_EQUAL_STRING("LoRa Init Failed!", logger.errors[0].c_str());
+}
+
+void test_normal_wake_logs_no_errors() {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+  runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  TEST_ASSERT_EQUAL(0, (int)logger.errors.size());
+  TEST_ASSERT_EQUAL(1, (int)logger.messages.size());  // "Sending: ..." at info level
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_failures_are_logged_as_errors);
+  RUN_TEST(test_radio_init_failure_is_an_error);
+  RUN_TEST(test_normal_wake_logs_no_errors);
   RUN_TEST(test_battery_tier_sleeps_longer_below_tier_voltage);
   RUN_TEST(test_unchanged_reading_is_not_sent);
   RUN_TEST(test_change_beyond_deadband_is_sent);

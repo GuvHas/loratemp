@@ -177,6 +177,14 @@ constexpr int displayEveryNFromMinutes(int displayEveryMinutes, int sleepMinutes
                     : (displayEveryMinutes + sleepMinutes / 2) / sleepMinutes);
 }
 
+// Log levels (LOG_LEVEL in node_config.h): a message at messageLevel is
+// printed when configuredLevel is at least that.
+constexpr int kLogError = 1;
+constexpr int kLogInfo = 2;
+constexpr bool logLevelAllows(int configuredLevel, int messageLevel) {
+  return configuredLevel >= messageLevel;
+}
+
 // True on the regular display cadence: the very first boot, or every
 // Nth boot thereafter.
 bool isScheduledDisplayBoot(uint32_t bootCount, int displayEveryN);

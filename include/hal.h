@@ -56,8 +56,11 @@ class IClock {
 // IClock) because runNode() must emit each message at the moment it's
 // known — before the final deepSleep() call, which never returns on real
 // hardware, so any logging attempted after runNode() returns is dead code.
+// log() is routine (info), error() a failure worth keeping even in a
+// quiet build (see LOG_LEVEL in node_config.h).
 class ILogger {
  public:
   virtual ~ILogger() = default;
   virtual void log(const char* msg) = 0;
+  virtual void error(const char* msg) { log(msg); }
 };

@@ -81,7 +81,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   }
   outcome.dhtOk = reading.valid;
   if (!outcome.dhtOk) {
-    logger.log("DHT Read Failed after retries!");
+    logger.error("DHT Read Failed after retries!");
   }
 
   float voltage = power.readBatteryVoltage();
@@ -95,7 +95,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
       lowBat ? std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity();
   bool criticalBat = voltage < cfg.criticalBatVoltage;
   if (criticalBat) {
-    logger.log("Battery critical, sleeping longer");
+    logger.error("Battery critical, sleeping longer");
   }
   const int sleepMinutes = chooseSleepMinutes(cfg, voltage);
   const bool sendOnChange = cfg.sendOnChange && cfg.binaryPayload && rtc != nullptr;
@@ -132,7 +132,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
 
   if (!radio.begin()) {
     radio.end();  // clean up a partial initialization
-    logger.log("LoRa Init Failed!");
+    logger.error("LoRa Init Failed!");
     if (faults && faults->counts.radioInitFailures < 255) faults->counts.radioInitFailures++;
     outcome.displayed = showDisplay;
     goToSleep(cfg, clock, display, showDisplay, sleepMinutes, rtc);
@@ -201,7 +201,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   radio.end();
   outcome.loraOk = sent;
   if (!outcome.loraOk) {
-    logger.log("LoRa TX failed after retries!");
+    logger.error("LoRa TX failed after retries!");
   } else {
     if (faults && ext.hasFaults && frameLen > 0) faults->reported = ext.faults;
     if (rtc) {

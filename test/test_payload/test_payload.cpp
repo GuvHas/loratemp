@@ -617,6 +617,17 @@ void test_node_config_defaults_match_previous_firmware() {
   TEST_ASSERT_EQUAL_FLOAT(0.05f, DEADBAND_VOLTS);
   TEST_ASSERT_EQUAL_FLOAT(3.6f, TIER_BAT_VOLTAGE);
   TEST_ASSERT_EQUAL_INT(10, TIER_SLEEP_MINUTES);
+  TEST_ASSERT_EQUAL_INT(2, LOG_LEVEL);  // everything, as before
+}
+
+// Review O8: 0 silent (Serial never started), 1 errors, 2 everything.
+void test_logLevelAllows() {
+  TEST_ASSERT_FALSE(logLevelAllows(0, kLogError));
+  TEST_ASSERT_FALSE(logLevelAllows(0, kLogInfo));
+  TEST_ASSERT_TRUE(logLevelAllows(1, kLogError));
+  TEST_ASSERT_FALSE(logLevelAllows(1, kLogInfo));
+  TEST_ASSERT_TRUE(logLevelAllows(2, kLogError));
+  TEST_ASSERT_TRUE(logLevelAllows(2, kLogInfo));
 }
 
 // The display cadence is set in minutes, so it keeps its meaning when the
@@ -668,6 +679,7 @@ void test_lowBatteryWithHysteresis() {
 
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_logLevelAllows);
   RUN_TEST(test_encodeFrame_matches_gateway_extension_vectors);
   RUN_TEST(test_encodeFrame_empty_extension_adds_nothing);
   RUN_TEST(test_encodeFrame_extension_needs_room);

@@ -1,4 +1,5 @@
 #include "hal_esp32.h"
+#include "node_config.h"
 
 #include <Arduino.h>
 #include <LoRa.h>
@@ -162,8 +163,10 @@ void Esp32Clock::idleMs(uint32_t ms) {
     return;
   }
   // The UART is clock-gated in light sleep; without a flush the tail of the
-  // last log line is lost.
+  // last log line is lost. With LOG_LEVEL 0 Serial was never started.
+#if LOG_LEVEL > 0
   Serial.flush();
+#endif
   // Light sleep keeps GPIO levels (so the DHT22's supply and data pull-up
   // stay as they are), RAM, and SPI/I2C peripheral state. The radio and the
   // OLED are separate chips and keep their own state. deepSleep() sets the
@@ -181,4 +184,10 @@ void Esp32Clock::deepSleep(uint64_t micros) {
 
 // ---------- SerialLogger ----------
 
-void SerialLogger::log(const char* msg) { Serial.println(msg); }
+void SerialLogger::log(const char* msg) {
+  if (logLevelAllows(level_, kLogInfo)) Serial.println(msg);
+}
+
+void SerialLogger::error(const char* msg) {
+  if (logLevelAllows(level_, kLogError)) Serial.println(msg);
+}

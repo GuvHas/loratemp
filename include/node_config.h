@@ -135,6 +135,12 @@
 #define DISPLAY_SECONDS 2
 #endif
 
+// Serial logging: 0 silent (Serial is never started, which also skips the
+// UART flush before each light sleep), 1 errors only, 2 everything.
+#ifndef LOG_LEVEL
+#define LOG_LEVEL 2
+#endif
+
 // CPU frequency (80 is plenty for sensor work, default 240).
 #ifndef CPU_MHZ
 #define CPU_MHZ 80
@@ -156,4 +162,5 @@ static_assert(HEARTBEAT_MINUTES >= SLEEP_MINUTES && HEARTBEAT_MINUTES <= 255,
 static_assert(CRITICAL_SLEEP_MINUTES <= 255, "CRITICAL_SLEEP_MINUTES is announced as one byte");
 static_assert(TIER_SLEEP_MINUTES >= SLEEP_MINUTES && TIER_SLEEP_MINUTES <= CRITICAL_SLEEP_MINUTES,
               "TIER_SLEEP_MINUTES: between SLEEP_MINUTES and CRITICAL_SLEEP_MINUTES");
+static_assert(LOG_LEVEL >= 0 && LOG_LEVEL <= 2, "LOG_LEVEL: 0, 1 or 2");
 static_assert(DHT_MAX_RETRIES >= 1 && LORA_MAX_RETRIES >= 1, "at least one attempt");
