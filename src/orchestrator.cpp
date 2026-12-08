@@ -22,7 +22,7 @@ void goToSleep(const NodeConfig& cfg, IClock& clock, IDisplay& display, bool dis
 NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount,
                      bool& versionReported, ISensor& sensor, ILoRaRadio& radio,
                      IDisplay& display, IPower& power, IClock& clock, ILogger& logger,
-                     NodeRtcState* rtc) {
+                     NodeRtcState* rtc, NodeFaultState* faults) {
   NodeOutcome outcome{};
   outcome.payload[0] = '\0';
 
@@ -70,6 +70,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   if (!radio.begin()) {
     radio.end();  // clean up a partial initialization
     logger.log("LoRa Init Failed!");
+    if (faults && faults->counts.radioInitFailures < 255) faults->counts.radioInitFailures++;
     outcome.displayed = showDisplay;
     goToSleep(cfg, clock, display, showDisplay, criticalBat);
     return outcome;
@@ -82,13 +83,29 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   // specific payload claims partway through its own retries.
   bool reportVersion = shouldReportVersion(versionReported, txCount, cfg.sleepMinutes);
 
+  // Node health rides along with the version cadence, and once more after
+  // any counter changes (a radio-init failure, a reset counted by
+  // noteReset()) until a send carrying it succeeds.
+  FrameExtension ext;
+  if (faults) {
+    const FaultCounts& c = faults->counts;
+    const FaultCounts& r = faults->reported;
+    bool changed = c.watchdogResets != r.watchdogResets || c.brownouts != r.brownouts ||
+                   c.radioInitFailures != r.radioInitFailures;
+    if (reportVersion || changed) {
+      ext.resetReason = faults->lastResetReason;
+      ext.hasFaults = true;
+      ext.faults = c;
+    }
+  }
+
   uint8_t packet[sizeof(outcome.payload)];
   size_t packetLen = 0;
   int frameLen = -1;
   if (cfg.binaryPayload) {
     frameLen = encodeFrame(packet, sizeof(packet), cfg.nodeId, reading, voltage,
                            lbThreshold, bootCount, txCount,
-                           reportVersion ? nodeFirmwareVersion() : nullptr, cfg.sessionId);
+                           reportVersion ? nodeFirmwareVersion() : nullptr, cfg.sessionId, &ext);
   }
   if (frameLen > 0) {
     packetLen = static_cast<size_t>(frameLen);
@@ -128,7 +145,10 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   outcome.loraOk = sent;
   if (!outcome.loraOk) {
     logger.log("LoRa TX failed after retries!");
-  } else if (reportVersion) {
+  } else {
+    if (faults && ext.hasFaults && frameLen > 0) faults->reported = ext.faults;
+  }
+  if (outcome.loraOk && reportVersion) {
     // The payload that just went out over the air actually carried "sw";
     // only now is it safe to stop repeating it. Left false on any failure
     // above (or if radio.begin() failed before this point at all) so the

@@ -342,6 +342,98 @@ void test_encodeFrame_matches_gateway_v2_vectors() {
       hexOf(buf, len).c_str());
 }
 
+// Extension block (flag bit 4): golden vectors copied from loragateway's
+// test_parser.cpp (kVectorHealthyExt, kVectorHealthyIntervalOnly).
+void test_encodeFrame_matches_gateway_extension_vectors() {
+  uint8_t buf[64];
+  SensorReading ok{21.5f, 55.2f, true};
+  FrameExtension ext;
+  ext.resetReason = 9;
+  ext.hasFaults = true;
+  ext.faults = {2, 1, 0};
+  ext.maxIntervalMin = 30;
+  int len = encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.90f, 3.5f, 7, 4, nullptr, 0x12345678u, &ext);
+  TEST_ASSERT_EQUAL(40, len);
+  TEST_ASSERT_EQUAL_STRING(
+      stripSpaces("C1 18 0A 47617261676554656D70 070000 040000 D700 2802 BE 78563412 0B 010109 0303020100 02011E")
+          .c_str(),
+      hexOf(buf, len).c_str());
+
+  FrameExtension intervalOnly;
+  intervalOnly.maxIntervalMin = 30;
+  len = encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.90f, 3.5f, 7, 4, nullptr, 0x12345678u, &intervalOnly);
+  TEST_ASSERT_EQUAL(32, len);
+  TEST_ASSERT_EQUAL_STRING(
+      stripSpaces("C1 18 0A 47617261676554656D70 070000 040000 D700 2802 BE 78563412 03 02011E").c_str(),
+      hexOf(buf, len).c_str());
+}
+
+void test_encodeFrame_empty_extension_adds_nothing() {
+  uint8_t buf[64];
+  SensorReading ok{21.5f, 55.2f, true};
+  FrameExtension none;
+  int len = encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.90f, 3.5f, 7, 4, nullptr, 0x12345678u, &none);
+  TEST_ASSERT_EQUAL(28, len);
+  TEST_ASSERT_EQUAL_HEX8(0x08, buf[1]);
+}
+
+void test_encodeFrame_extension_needs_room() {
+  uint8_t buf[39];
+  SensorReading ok{21.5f, 55.2f, true};
+  FrameExtension ext;
+  ext.resetReason = 9;
+  ext.hasFaults = true;
+  ext.maxIntervalMin = 30;
+  TEST_ASSERT_EQUAL(-1, encodeFrame(buf, sizeof(buf), "GarageTemp", ok, 3.9f, 3.5f, 7, 4, nullptr, 0x12345678u, &ext));
+}
+
+// ---------- A2: fault counters in RTC_NOINIT memory ----------
+
+void test_noteReset_power_on_clears_counters() {
+  NodeFaultState s;
+  s.magic = 0xDEADBEEFu;  // garbage after power-on
+  s.counts.watchdogResets = 77;
+  noteReset(s, kResetPanic);
+  // Garbage magic: start from zero, then count this panic.
+  TEST_ASSERT_EQUAL_UINT32(kFaultStateMagic, s.magic);
+  TEST_ASSERT_EQUAL_UINT8(1, s.counts.watchdogResets);
+  TEST_ASSERT_EQUAL_UINT8(kResetPanic, s.lastResetReason);
+
+  noteReset(s, kResetPowerOn);
+  TEST_ASSERT_EQUAL_UINT8(0, s.counts.watchdogResets);
+  TEST_ASSERT_EQUAL_UINT8(0, s.counts.brownouts);
+  TEST_ASSERT_EQUAL_UINT8(0, s.counts.radioInitFailures);
+  TEST_ASSERT_EQUAL_UINT8(kResetPowerOn, s.lastResetReason);
+}
+
+void test_noteReset_counts_watchdogs_and_brownouts_but_not_deep_sleep() {
+  NodeFaultState s;
+  noteReset(s, kResetPowerOn);
+  noteReset(s, kResetTaskWdt);
+  noteReset(s, kResetIntWdt);
+  noteReset(s, kResetPanic);
+  noteReset(s, kResetOtherWdt);
+  noteReset(s, kResetBrownout);
+  TEST_ASSERT_EQUAL_UINT8(4, s.counts.watchdogResets);
+  TEST_ASSERT_EQUAL_UINT8(1, s.counts.brownouts);
+  TEST_ASSERT_EQUAL_UINT8(kResetBrownout, s.lastResetReason);
+  // A deep-sleep wake is not a reset: nothing changes.
+  noteReset(s, kResetDeepSleep);
+  TEST_ASSERT_EQUAL_UINT8(4, s.counts.watchdogResets);
+  TEST_ASSERT_EQUAL_UINT8(kResetBrownout, s.lastResetReason);
+  // A software reset is recorded as the reason but counts nothing.
+  noteReset(s, kResetSoftware);
+  TEST_ASSERT_EQUAL_UINT8(kResetSoftware, s.lastResetReason);
+  TEST_ASSERT_EQUAL_UINT8(4, s.counts.watchdogResets);
+}
+
+void test_fault_counters_saturate() {
+  NodeFaultState s;
+  noteReset(s, kResetPowerOn);
+  for (int i = 0; i < 300; i++) noteReset(s, kResetBrownout);
+  TEST_ASSERT_EQUAL_UINT8(255, s.counts.brownouts);
+}
+
 void test_encodeFrame_v2_needs_room_for_session() {
   uint8_t buf[27];  // v1 GarageTemp frame is 24 bytes, v2 is 28
   SensorReading ok{21.5f, 55.2f, true};
@@ -568,6 +660,12 @@ void test_lowBatteryWithHysteresis() {
 
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_encodeFrame_matches_gateway_extension_vectors);
+  RUN_TEST(test_encodeFrame_empty_extension_adds_nothing);
+  RUN_TEST(test_encodeFrame_extension_needs_room);
+  RUN_TEST(test_noteReset_power_on_clears_counters);
+  RUN_TEST(test_noteReset_counts_watchdogs_and_brownouts_but_not_deep_sleep);
+  RUN_TEST(test_fault_counters_saturate);
   RUN_TEST(test_isPlausibleReading_bounds);
   RUN_TEST(test_lowBatteryWithHysteresis);
   RUN_TEST(test_node_config_defaults_match_previous_firmware);

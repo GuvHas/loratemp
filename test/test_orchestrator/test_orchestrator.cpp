@@ -838,8 +838,110 @@ void test_without_rtc_state_low_battery_uses_plain_threshold() {
   TEST_ASSERT_FALSE(payloadLowBattery(rig.run(nullptr)));
 }
 
+// ---------- Review A2: reset reason and fault counters ----------
+
+static std::string hexTail(const std::string& frame, size_t n) {
+  static const char* kHex = "0123456789ABCDEF";
+  std::string out;
+  for (size_t i = frame.size() >= n ? frame.size() - n : 0; i < frame.size(); i++) {
+    out.push_back(kHex[static_cast<uint8_t>(frame[i]) >> 4]);
+    out.push_back(kHex[static_cast<uint8_t>(frame[i]) & 0x0F]);
+  }
+  return out;
+}
+
+struct A2Rig {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  FakeRadio radio;
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  NodeRtcState rtc;
+  NodeFaultState faults;
+  A2Rig() {
+    cfg.binaryPayload = true;
+    cfg.sessionId = 0x01020304u;
+    noteReset(faults, kResetPowerOn);
+  }
+  const std::string& wake(bool sendOk = true, bool beginOk = true) {
+    sensor = FakeSensor();
+    sensor.queuedReads = {{21.5f, 55.2f, true}};
+    radio = FakeRadio();
+    radio.beginResult = beginOk;
+    radio.queuedSendResults = {sendOk, sendOk};
+    runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger, &rtc, &faults);
+    static const std::string kNone;
+    return radio.sentPayloads.empty() ? kNone : radio.sentPayloads[0];
+  }
+};
+
+void test_first_sends_after_reset_carry_health() {
+  A2Rig rig;
+  noteReset(rig.faults, kResetTaskWdt);
+  rig.txCount = 0;  // RTC counters start over after a reset
+  rig.versionReported = false;
+  const std::string& frame = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(frame[1]) & 0x10);
+  // ext_len 8: reset reason 6 (task watchdog), counters 1 / 0 / 0.
+  TEST_ASSERT_EQUAL_STRING("08010106030301" "0000", hexTail(frame, 9).c_str());
+}
+
+void test_steady_wakes_carry_no_extension() {
+  A2Rig rig;
+  rig.wake();          // txCount 11: past the first 3, nothing new
+  TEST_ASSERT_EQUAL_HEX8(0x00, static_cast<uint8_t>(rig.radio.sentPayloads[0][1]) & 0x10);
+  TEST_ASSERT_EQUAL(3 + 8 + 11 + 4, (int)rig.radio.sentPayloads[0].size());
+}
+
+void test_changed_counters_are_reported_once() {
+  A2Rig rig;
+  rig.wake();
+  noteReset(rig.faults, kResetBrownout);  // e.g. a brownout during TX
+  const std::string first = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(first[1]) & 0x10);
+  TEST_ASSERT_EQUAL_STRING("08010109030300" "0100", hexTail(first, 9).c_str());
+  const std::string second = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x00, static_cast<uint8_t>(second[1]) & 0x10);
+}
+
+void test_failed_send_keeps_health_pending() {
+  A2Rig rig;
+  rig.wake();
+  noteReset(rig.faults, kResetPanic);
+  rig.wake(/*sendOk=*/false);
+  const std::string again = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(again[1]) & 0x10);
+}
+
+void test_radio_init_failure_is_counted_and_reported() {
+  A2Rig rig;
+  rig.wake();
+  rig.wake(true, /*beginOk=*/false);
+  TEST_ASSERT_EQUAL_UINT8(1, rig.faults.counts.radioInitFailures);
+  const std::string next = rig.wake();
+  TEST_ASSERT_EQUAL_STRING("08010101030300" "0001", hexTail(next, 9).c_str());
+}
+
+void test_json_mode_sends_no_extension() {
+  A2Rig rig;
+  rig.cfg.binaryPayload = false;
+  noteReset(rig.faults, kResetBrownout);
+  const std::string payload = rig.wake();
+  TEST_ASSERT_EQUAL('{', payload[0]);
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_first_sends_after_reset_carry_health);
+  RUN_TEST(test_steady_wakes_carry_no_extension);
+  RUN_TEST(test_changed_counters_are_reported_once);
+  RUN_TEST(test_failed_send_keeps_health_pending);
+  RUN_TEST(test_radio_init_failure_is_counted_and_reported);
+  RUN_TEST(test_json_mode_sends_no_extension);
   RUN_TEST(test_implausible_dht_read_is_retried);
   RUN_TEST(test_only_implausible_dht_reads_count_as_sensor_failure);
   RUN_TEST(test_low_battery_flag_has_hysteresis);

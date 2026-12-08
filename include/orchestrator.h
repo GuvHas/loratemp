@@ -71,11 +71,15 @@ struct NodeOutcome {
 // that window meant not reporting again until a physical flash/battery
 // swap; Codex review on loratemp PR #12).
 // rtc, when given, carries state across wakes (low-battery hysteresis);
-// without it lb is a plain threshold.
+// without it lb is a plain threshold. faults, when given (RTC_NOINIT, see
+// noteReset()), counts radio-init failures, and binary frames carry the
+// reset reason and counters in the extension block on the sends that also
+// carry the version (first 3 after a reset, then daily) and on the first
+// successful send after a counter changed.
 // Always ends by calling clock.deepSleep(), which never returns on real
 // hardware, so every code path — success, DHT failure, LoRa failure, or
 // LoRa init failure — is guaranteed to put the node back to sleep.
 NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount,
                      bool& versionReported, ISensor& sensor, ILoRaRadio& radio,
                      IDisplay& display, IPower& power, IClock& clock, ILogger& logger,
-                     NodeRtcState* rtc = nullptr);
+                     NodeRtcState* rtc = nullptr, NodeFaultState* faults = nullptr);

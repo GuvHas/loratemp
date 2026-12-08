@@ -90,8 +90,14 @@ PLATFORMIO_BUILD_FLAGS='-D NODE_ID=\"GarageTemp\"' pio run -e ttgo-lora32-v21 -t
 
 Once the node is approved on the gateway's `http://<gateway-ip>/devices` page,
 it shows up as its own device with Temperature, Humidity, Battery, Low Battery
-and Signal sensors, plus diagnostics for Boot Count, Sequence, Error, SNR and
-Packet Loss.
+and Signal sensors, plus diagnostics for Wake Count, Sequence, Error, SNR,
+Packet Loss, Last Reset Reason, Watchdog Resets, Brownouts and Radio Init
+Failures. The last four come from the node itself: it remembers why it last
+restarted and how often it hit a watchdog, a brownout or a radio that would
+not start (memory that survives those resets but not a power loss), and
+sends them on its first packets after a reset, once a day and whenever a
+count changes. They need a gateway with frame extension support (flash
+the gateway first).
 
 <!--
   SCREENSHOT PLACEHOLDER: insert a new screenshot of this node's device page
