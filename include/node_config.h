@@ -37,6 +37,12 @@
 #define LOW_BAT_VOLTAGE 3.5f
 #endif
 
+// Once set, lb clears only above this, so it does not flap while the
+// voltage wobbles around LOW_BAT_VOLTAGE under load.
+#ifndef LOW_BAT_CLEAR_VOLTAGE
+#define LOW_BAT_CLEAR_VOLTAGE 3.55f
+#endif
+
 // Below this the node still sends (with lb:1), then sleeps
 // CRITICAL_SLEEP_MINUTES to protect a nearly empty LiPo from over-discharge.
 #ifndef CRITICAL_BAT_VOLTAGE

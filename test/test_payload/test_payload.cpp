@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -541,8 +542,34 @@ void test_node_config_struct_defaults() {
   TEST_ASSERT_EQUAL_UINT32(0, cfg.sessionId);
 }
 
+// Review Q6: DHT22 range is -40 to 80 C and 0 to 100 % RH; anything outside
+// is a bad read, not a reading.
+void test_isPlausibleReading_bounds() {
+  TEST_ASSERT_TRUE(isPlausibleReading({21.5f, 55.2f, true}));
+  TEST_ASSERT_TRUE(isPlausibleReading({-40.0f, 0.0f, true}));
+  TEST_ASSERT_TRUE(isPlausibleReading({80.0f, 100.0f, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({-40.1f, 50.0f, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({80.1f, 50.0f, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({20.0f, -0.1f, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({20.0f, 100.1f, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({NAN, 50.0f, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({20.0f, NAN, true}));
+  TEST_ASSERT_FALSE(isPlausibleReading({21.5f, 55.2f, false}));
+}
+
+void test_lowBatteryWithHysteresis() {
+  TEST_ASSERT_TRUE(lowBatteryWithHysteresis(false, 3.49f, 3.50f, 3.55f));
+  TEST_ASSERT_FALSE(lowBatteryWithHysteresis(false, 3.50f, 3.50f, 3.55f));
+  TEST_ASSERT_TRUE(lowBatteryWithHysteresis(true, 3.55f, 3.50f, 3.55f));
+  TEST_ASSERT_FALSE(lowBatteryWithHysteresis(true, 3.56f, 3.50f, 3.55f));
+  // A clear threshold at or below the set threshold means no hysteresis.
+  TEST_ASSERT_FALSE(lowBatteryWithHysteresis(true, 3.51f, 3.50f, 3.50f));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_isPlausibleReading_bounds);
+  RUN_TEST(test_lowBatteryWithHysteresis);
   RUN_TEST(test_node_config_defaults_match_previous_firmware);
   RUN_TEST(test_displayEveryN_from_minutes);
   RUN_TEST(test_node_config_struct_defaults);

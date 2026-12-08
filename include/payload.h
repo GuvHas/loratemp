@@ -14,6 +14,17 @@ struct SensorReading {
   bool valid;  // false if the DHT22 read failed after all retries
 };
 
+// DHT22 measuring range: -40 to 80 C and 0 to 100 % RH. A read outside it
+// (or NaN, or one already marked invalid) is a bad read, so runNode()
+// retries it instead of sending a spike to Home Assistant.
+bool isPlausibleReading(const SensorReading& reading);
+
+// The low-battery flag with hysteresis: set below setBelow, cleared only
+// above clearAbove, so a voltage that wobbles under load around the
+// threshold does not flap the lb binary sensor. wasLow is the previous
+// wake's flag. clearAbove <= setBelow behaves as a plain threshold.
+bool lowBatteryWithHysteresis(bool wasLow, float voltage, float setBelow, float clearAbove);
+
 // Builds the JSON payload sent over LoRa. Always emits every field (using
 // JSON null for t/h when the reading is invalid) so downstream MQTT
 // subscribers/HA templates never see a missing key. Falls back to a

@@ -756,8 +756,95 @@ void test_sleep_called_exactly_once_when_lora_init_fails() {
   TEST_ASSERT_EQUAL(1, clock.sleepCalls);
 }
 
+// ---------- Review Q6: plausibility and low-battery hysteresis ----------
+
+struct Q6Rig {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  FakeRadio radio;
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+  NodeOutcome run(NodeRtcState* rtc) {
+    radio.queuedSendResults = {true};
+    return runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger, rtc);
+  }
+};
+
+void test_implausible_dht_read_is_retried() {
+  Q6Rig rig;
+  rig.sensor.queuedReads = {{150.0f, 55.0f, true}, {21.5f, 55.2f, true}};
+  NodeOutcome outcome = rig.run(nullptr);
+  TEST_ASSERT_TRUE(outcome.dhtOk);
+  TEST_ASSERT_EQUAL(2, rig.sensor.readCalls);
+  TEST_ASSERT_NOT_NULL(strstr(outcome.payload, "\"t\":21.5"));
+}
+
+void test_only_implausible_dht_reads_count_as_sensor_failure() {
+  Q6Rig rig;
+  rig.cfg.dhtMaxRetries = 2;
+  rig.sensor.queuedReads = {{21.0f, 101.0f, true}, {-41.0f, 50.0f, true}};
+  NodeOutcome outcome = rig.run(nullptr);
+  TEST_ASSERT_FALSE(outcome.dhtOk);
+  TEST_ASSERT_NOT_NULL(strstr(outcome.payload, "\"t\":null"));
+  TEST_ASSERT_NOT_NULL(strstr(outcome.payload, "\"err\":\"dht\""));
+}
+
+static bool payloadLowBattery(const NodeOutcome& o) { return strstr(o.payload, "\"lb\":1") != nullptr; }
+
+void test_low_battery_flag_has_hysteresis() {
+  Q6Rig rig;
+  rig.cfg.lowBatVoltage = 3.50f;
+  rig.cfg.lowBatClearVoltage = 3.55f;
+  NodeRtcState rtc;
+  const struct { float v; bool lb; } steps[] = {
+      {3.52f, false}, {3.49f, true}, {3.53f, true}, {3.54f, true}, {3.56f, false}, {3.52f, false}};
+  for (const auto& step : steps) {
+    rig.sensor = FakeSensor();
+    rig.sensor.queuedReads = {{21.5f, 55.2f, true}};
+    rig.power.voltage = step.v;
+    NodeOutcome outcome = rig.run(&rtc);
+    TEST_ASSERT_EQUAL_MESSAGE(step.lb, payloadLowBattery(outcome), outcome.payload);
+    TEST_ASSERT_EQUAL(step.lb, rtc.lowBattery);
+  }
+}
+
+void test_low_battery_hysteresis_in_binary_frame() {
+  Q6Rig rig;
+  rig.cfg.binaryPayload = true;
+  rig.cfg.lowBatVoltage = 3.50f;
+  rig.cfg.lowBatClearVoltage = 3.55f;
+  NodeRtcState rtc;
+  rtc.lowBattery = true;
+  rig.sensor.queuedReads = {{21.5f, 55.2f, true}};
+  rig.power.voltage = 3.53f;
+  NodeOutcome outcome = rig.run(&rtc);
+  // "frame C1" then the flags byte in hex: bit 0 is lb.
+  TEST_ASSERT_EQUAL_STRING_LEN("frame C1", outcome.payload, 8);
+  unsigned flags = 0;
+  TEST_ASSERT_EQUAL(1, sscanf(outcome.payload + 8, "%2x", &flags));
+  TEST_ASSERT_EQUAL_UINT(1, flags & 1u);
+}
+
+void test_without_rtc_state_low_battery_uses_plain_threshold() {
+  Q6Rig rig;
+  rig.cfg.lowBatVoltage = 3.50f;
+  rig.cfg.lowBatClearVoltage = 3.55f;
+  rig.sensor.queuedReads = {{21.5f, 55.2f, true}};
+  rig.power.voltage = 3.53f;
+  TEST_ASSERT_FALSE(payloadLowBattery(rig.run(nullptr)));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_implausible_dht_read_is_retried);
+  RUN_TEST(test_only_implausible_dht_reads_count_as_sensor_failure);
+  RUN_TEST(test_low_battery_flag_has_hysteresis);
+  RUN_TEST(test_low_battery_hysteresis_in_binary_frame);
+  RUN_TEST(test_without_rtc_state_low_battery_uses_plain_threshold);
 
   RUN_TEST(test_dht_succeeds_on_first_attempt);
   RUN_TEST(test_dht_retries_then_succeeds);

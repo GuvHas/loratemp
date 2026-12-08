@@ -234,3 +234,14 @@ bool isScheduledDisplayBoot(uint32_t bootCount, int displayEveryN) {
 }
 
 bool shouldForceDisplay(bool dhtOk, bool loraOk) { return !dhtOk || !loraOk; }
+
+bool isPlausibleReading(const SensorReading& reading) {
+  // Written so NaN fails every comparison and is rejected.
+  return reading.valid && reading.temperatureC >= -40.0f && reading.temperatureC <= 80.0f &&
+         reading.humidityPct >= 0.0f && reading.humidityPct <= 100.0f;
+}
+
+bool lowBatteryWithHysteresis(bool wasLow, float voltage, float setBelow, float clearAbove) {
+  if (wasLow && clearAbove > setBelow) return voltage <= clearAbove;
+  return voltage < setBelow;
+}

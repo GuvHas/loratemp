@@ -16,6 +16,8 @@ struct NodeConfig {
   int loraMaxRetries = LORA_MAX_RETRIES;
   int loraRetryDelayMs = LORA_RETRY_DELAY_MS;
   float lowBatVoltage = LOW_BAT_VOLTAGE;
+  // With NodeRtcState, lb stays set until the voltage is above this.
+  float lowBatClearVoltage = LOW_BAT_CLEAR_VOLTAGE;
   int sleepMinutes = SLEEP_MINUTES;
   // Show the display every Nth boot (see displayEveryNFromMinutes()).
   int displayEveryN = displayEveryNFromMinutes(DISPLAY_EVERY_MINUTES, SLEEP_MINUTES);
@@ -35,6 +37,13 @@ struct NodeConfig {
   bool binaryPayload = BINARY_PAYLOAD != 0;
   // v2 session id for binary frames (see pickSessionId()); 0 sends v1.
   uint32_t sessionId = 0;
+};
+
+// State runNode() keeps across deep sleep (RTC_DATA_ATTR in main.cpp).
+// Like the other RTC counters it resets when the node loses power.
+struct NodeRtcState {
+  // The low-battery flag of the last wake, for the hysteresis.
+  bool lowBattery = false;
 };
 
 struct NodeOutcome {
@@ -61,9 +70,12 @@ struct NodeOutcome {
 // missing its one window to report (this node has no OTA path, so losing
 // that window meant not reporting again until a physical flash/battery
 // swap; Codex review on loratemp PR #12).
+// rtc, when given, carries state across wakes (low-battery hysteresis);
+// without it lb is a plain threshold.
 // Always ends by calling clock.deepSleep(), which never returns on real
 // hardware, so every code path — success, DHT failure, LoRa failure, or
 // LoRa init failure — is guaranteed to put the node back to sleep.
 NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount,
                      bool& versionReported, ISensor& sensor, ILoRaRadio& radio,
-                     IDisplay& display, IPower& power, IClock& clock, ILogger& logger);
+                     IDisplay& display, IPower& power, IClock& clock, ILogger& logger,
+                     NodeRtcState* rtc = nullptr);
