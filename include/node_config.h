@@ -1,0 +1,117 @@
+#pragma once
+
+// Every per-node setting, with the default a node gets when nothing else
+// is set. Override any of them for one node from platformio.ini, e.g.
+//
+//   [env:garage]
+//   extends = env:ttgo-lora32-v21
+//   build_flags = ${env:ttgo-lora32-v21.build_flags} -D SLEEP_MINUTES=10 -D LORA_TX_POWER_DBM=10
+//
+// Radio settings shared with the gateway (frequency, SF, bandwidth, ...)
+// are not here: they live in radio_profile.h and must match the gateway.
+
+// Node id sent with every reading. Empty (the default) derives it from the
+// chip's MAC as "n-" + 6 hex digits, so every node can run the same
+// firmware; give it a readable name on the gateway's /devices page. Build
+// with -D NODE_ID=\"GarageTemp\" to keep an id a node already has in Home
+// Assistant.
+#ifndef NODE_ID
+#define NODE_ID ""
+#endif
+
+// Minutes between readings.
+#ifndef SLEEP_MINUTES
+#define SLEEP_MINUTES 5
+#endif
+
+// Each sleep is offset by a random amount up to +/- this, so nodes powered
+// up together do not keep transmitting at the same moment.
+#ifndef SLEEP_JITTER_MS
+#define SLEEP_JITTER_MS 5000
+#endif
+
+// Voltage threshold for the low battery warning (lb). The old, uncalibrated
+// reading was about 0.25 V low, so the old 3.3 V threshold really fired
+// around 3.5 V; 3.5 V keeps the warning at the same real battery level.
+#ifndef LOW_BAT_VOLTAGE
+#define LOW_BAT_VOLTAGE 3.5f
+#endif
+
+// Below this the node still sends (with lb:1), then sleeps
+// CRITICAL_SLEEP_MINUTES to protect a nearly empty LiPo from over-discharge.
+#ifndef CRITICAL_BAT_VOLTAGE
+#define CRITICAL_BAT_VOLTAGE 3.3f
+#endif
+#ifndef CRITICAL_SLEEP_MINUTES
+#define CRITICAL_SLEEP_MINUTES 60
+#endif
+
+// The board's battery divider: ADC millivolts times this is the cell voltage.
+#ifndef BAT_DIVIDER_RATIO
+#define BAT_DIVIDER_RATIO 2.0f
+#endif
+
+// Send the 24-byte binary frame (1) instead of ~83 bytes of JSON (0): about
+// 206 ms on air at SF9 instead of 472 ms.
+#ifndef BINARY_PAYLOAD
+#define BINARY_PAYLOAD 1
+#endif
+
+// TX power in dBm at the radio. The 868.0-868.6 MHz sub-band allows 25 mW
+// ERP (14 dBm ERP). ERP is this setting plus antenna gain in dBd minus cable
+// loss. 14 dBm stays inside it with the stock antenna (about 2 dBi, 0 dBd);
+// lower it by the extra gain of a better antenna, or where SNR is high.
+#ifndef LORA_TX_POWER_DBM
+#define LORA_TX_POWER_DBM 14
+#endif
+
+// Send attempts per wake, and the pause between them.
+#ifndef LORA_MAX_RETRIES
+#define LORA_MAX_RETRIES 2
+#endif
+#ifndef LORA_RETRY_DELAY_MS
+#define LORA_RETRY_DELAY_MS 100
+#endif
+
+// Light the board LED while transmitting (1) or not (0, saves a little).
+#ifndef TX_LED
+#define TX_LED 1
+#endif
+
+// DHT22: wait after power-up, read attempts, and the wait between them.
+#ifndef DHT_SETTLE_MS
+#define DHT_SETTLE_MS 2000
+#endif
+#ifndef DHT_MAX_RETRIES
+#define DHT_MAX_RETRIES 2
+#endif
+#ifndef DHT_RETRY_MS
+#define DHT_RETRY_MS 2000
+#endif
+
+// Show the reading on the OLED on the first boot and then about every this
+// many minutes (0: first boot only), and for this many seconds.
+#ifndef DISPLAY_EVERY_MINUTES
+#define DISPLAY_EVERY_MINUTES 60
+#endif
+#ifndef DISPLAY_SECONDS
+#define DISPLAY_SECONDS 2
+#endif
+
+// CPU frequency (80 is plenty for sensor work, default 240).
+#ifndef CPU_MHZ
+#define CPU_MHZ 80
+#endif
+
+// Spend the DHT settle time and the OLED hold in light sleep (~1 mA) instead
+// of a busy delay (~25 mA at 80 MHz). Set 0 to rule it out if the sensor or
+// display misbehaves on a board.
+#ifndef LIGHT_SLEEP_WAITS
+#define LIGHT_SLEEP_WAITS 1
+#endif
+
+static_assert(SLEEP_MINUTES >= 1, "SLEEP_MINUTES must be at least 1");
+static_assert(CRITICAL_SLEEP_MINUTES >= SLEEP_MINUTES, "critical sleep must not be shorter than normal sleep");
+static_assert(LORA_TX_POWER_DBM >= 2 && LORA_TX_POWER_DBM <= 14,
+              "LORA_TX_POWER_DBM: 2 to 14 (25 mW limit in 868.0-868.6 MHz)");
+static_assert(DHT_MAX_RETRIES >= 1 && LORA_MAX_RETRIES >= 1, "at least one attempt");

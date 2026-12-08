@@ -5,6 +5,8 @@
 #include <cstring>
 #include <string>
 
+#include "node_config.h"
+#include "orchestrator.h"
 #include "payload.h"
 #include "radio_profile.h"
 
@@ -491,8 +493,59 @@ void test_resolveNodeId_result_fits_binary_frame() {
   TEST_ASSERT_EQUAL_INT(22, encodeFrame(frame, sizeof(frame), id, reading, 3.9f, 3.5f, 7, 4, nullptr));
 }
 
+// Review Q5: every node setting has a default in node_config.h that a
+// platformio.ini env can override with -D. The defaults are the values
+// main.cpp used before, so a node built without flags behaves as before.
+void test_node_config_defaults_match_previous_firmware() {
+  TEST_ASSERT_EQUAL_STRING("", NODE_ID);
+  TEST_ASSERT_EQUAL_INT(5, SLEEP_MINUTES);
+  TEST_ASSERT_EQUAL_INT(2, DISPLAY_SECONDS);
+  TEST_ASSERT_EQUAL_INT(60, DISPLAY_EVERY_MINUTES);
+  TEST_ASSERT_EQUAL_FLOAT(3.5f, LOW_BAT_VOLTAGE);
+  TEST_ASSERT_EQUAL_FLOAT(3.3f, CRITICAL_BAT_VOLTAGE);
+  TEST_ASSERT_EQUAL_INT(60, CRITICAL_SLEEP_MINUTES);
+  TEST_ASSERT_EQUAL_INT(5000, SLEEP_JITTER_MS);
+  TEST_ASSERT_TRUE(BINARY_PAYLOAD);
+  TEST_ASSERT_EQUAL_INT(14, LORA_TX_POWER_DBM);
+  TEST_ASSERT_EQUAL_INT(80, CPU_MHZ);
+  TEST_ASSERT_TRUE(LIGHT_SLEEP_WAITS);
+  TEST_ASSERT_EQUAL_INT(2000, DHT_SETTLE_MS);
+  TEST_ASSERT_EQUAL_INT(2000, DHT_RETRY_MS);
+  TEST_ASSERT_EQUAL_INT(2, DHT_MAX_RETRIES);
+  TEST_ASSERT_EQUAL_INT(2, LORA_MAX_RETRIES);
+  TEST_ASSERT_EQUAL_INT(100, LORA_RETRY_DELAY_MS);
+  TEST_ASSERT_EQUAL_FLOAT(2.0f, BAT_DIVIDER_RATIO);
+  TEST_ASSERT_TRUE(TX_LED);
+}
+
+// The display cadence is set in minutes, so it keeps its meaning when the
+// sleep interval changes (DISPLAY_EVERY_N = 12 was an hour only at 5 min).
+void test_displayEveryN_from_minutes() {
+  TEST_ASSERT_EQUAL_INT(12, displayEveryNFromMinutes(60, 5));
+  TEST_ASSERT_EQUAL_INT(6, displayEveryNFromMinutes(60, 10));
+  TEST_ASSERT_EQUAL_INT(9, displayEveryNFromMinutes(60, 7));   // 8.57 rounds to 9
+  TEST_ASSERT_EQUAL_INT(1, displayEveryNFromMinutes(5, 10));   // never below every wake
+  TEST_ASSERT_EQUAL_INT(0, displayEveryNFromMinutes(0, 5));    // 0: first boot only
+  TEST_ASSERT_EQUAL_INT(0, displayEveryNFromMinutes(60, 0));   // guard, no divide by 0
+}
+
+// NodeConfig has defaults for every member, so main.cpp can fill it by
+// name and a member it forgets still gets a sane value.
+void test_node_config_struct_defaults() {
+  NodeConfig cfg{};
+  TEST_ASSERT_EQUAL_INT(SLEEP_MINUTES, cfg.sleepMinutes);
+  TEST_ASSERT_EQUAL_INT(DHT_MAX_RETRIES, cfg.dhtMaxRetries);
+  TEST_ASSERT_EQUAL_INT(LORA_MAX_RETRIES, cfg.loraMaxRetries);
+  TEST_ASSERT_EQUAL_FLOAT(LOW_BAT_VOLTAGE, cfg.lowBatVoltage);
+  TEST_ASSERT_EQUAL_INT(12, cfg.displayEveryN);
+  TEST_ASSERT_EQUAL_UINT32(0, cfg.sessionId);
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_node_config_defaults_match_previous_firmware);
+  RUN_TEST(test_displayEveryN_from_minutes);
+  RUN_TEST(test_node_config_struct_defaults);
   RUN_TEST(test_resolveNodeId_uses_mac_when_not_configured);
   RUN_TEST(test_resolveNodeId_pads_small_bytes_with_zeros);
   RUN_TEST(test_resolveNodeId_prefers_configured_id);

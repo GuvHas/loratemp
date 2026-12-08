@@ -101,6 +101,17 @@ uint32_t loraAirtimeMs(size_t payloadLen, const RadioProfile& radio);
 // signals TX-done must not keep the node awake (and draining) forever.
 uint32_t loraTxTimeoutMs(size_t payloadLen, const RadioProfile& radio);
 
+// Display cadence in boots for a cadence in minutes: displayEveryMinutes /
+// sleepMinutes, rounded, at least 1. 0 (also for a sleepMinutes of 0) means
+// only the first boot shows the display on schedule.
+constexpr int displayEveryNFromMinutes(int displayEveryMinutes, int sleepMinutes) {
+  return (displayEveryMinutes <= 0 || sleepMinutes <= 0)
+             ? 0
+             : ((displayEveryMinutes + sleepMinutes / 2) / sleepMinutes < 1
+                    ? 1
+                    : (displayEveryMinutes + sleepMinutes / 2) / sleepMinutes);
+}
+
 // True on the regular display cadence: the very first boot, or every
 // Nth boot thereafter.
 bool isScheduledDisplayBoot(uint32_t bootCount, int displayEveryN);
