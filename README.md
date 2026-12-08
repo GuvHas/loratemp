@@ -162,6 +162,7 @@ sense, such as TX power above 14 dBm.
 | `DISPLAY_SECONDS` | 2 | How long the OLED stays on |
 | `LIGHT_SLEEP_WAITS` | 1 | Spend sensor and display waits in light sleep; 0 if the sensor or display misbehaves |
 | `CPU_MHZ` | 80 | CPU frequency |
+| `LOG_LEVEL` | 2 | Serial output: 0 none (Serial is not even started), 1 errors only, 2 everything |
 
 Spreading factor and the other radio settings are in
 `include/radio_profile.h` and must match the gateway.

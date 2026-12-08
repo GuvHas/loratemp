@@ -98,6 +98,12 @@
 #define DISPLAY_SECONDS 2
 #endif
 
+// Serial logging: 0 silent (Serial is never started, which also skips the
+// UART flush before each light sleep), 1 errors only, 2 everything.
+#ifndef LOG_LEVEL
+#define LOG_LEVEL 2
+#endif
+
 // CPU frequency (80 is plenty for sensor work, default 240).
 #ifndef CPU_MHZ
 #define CPU_MHZ 80
@@ -114,4 +120,5 @@ static_assert(SLEEP_MINUTES >= 1, "SLEEP_MINUTES must be at least 1");
 static_assert(CRITICAL_SLEEP_MINUTES >= SLEEP_MINUTES, "critical sleep must not be shorter than normal sleep");
 static_assert(LORA_TX_POWER_DBM >= 2 && LORA_TX_POWER_DBM <= 14,
               "LORA_TX_POWER_DBM: 2 to 14 (25 mW limit in 868.0-868.6 MHz)");
+static_assert(LOG_LEVEL >= 0 && LOG_LEVEL <= 2, "LOG_LEVEL: 0, 1 or 2");
 static_assert(DHT_MAX_RETRIES >= 1 && LORA_MAX_RETRIES >= 1, "at least one attempt");

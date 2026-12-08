@@ -101,7 +101,13 @@ class FakeLogger : public ILogger {
  public:
   std::vector<std::string> messages;
 
+  std::vector<std::string> errors;  // the subset logged as errors
+
   void log(const char* msg) override { messages.push_back(msg); }
+  void error(const char* msg) override {
+    errors.push_back(msg);
+    messages.push_back(msg);
+  }
 };
 
 inline NodeConfig defaultTestConfig() {

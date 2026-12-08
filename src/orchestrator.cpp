@@ -44,19 +44,19 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   }
   outcome.dhtOk = reading.valid;
   if (!outcome.dhtOk) {
-    logger.log("DHT Read Failed after retries!");
+    logger.error("DHT Read Failed after retries!");
   }
 
   float voltage = power.readBatteryVoltage();
   bool lowBat = voltage < cfg.lowBatVoltage;
   bool criticalBat = voltage < cfg.criticalBatVoltage;
   if (criticalBat) {
-    logger.log("Battery critical, sleeping longer");
+    logger.error("Battery critical, sleeping longer");
   }
 
   if (!radio.begin()) {
     radio.end();  // clean up a partial initialization
-    logger.log("LoRa Init Failed!");
+    logger.error("LoRa Init Failed!");
     outcome.displayed = showDisplay;
     goToSleep(cfg, clock, display, showDisplay, criticalBat);
     return outcome;
@@ -114,7 +114,7 @@ NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount
   radio.end();
   outcome.loraOk = sent;
   if (!outcome.loraOk) {
-    logger.log("LoRa TX failed after retries!");
+    logger.error("LoRa TX failed after retries!");
   } else if (reportVersion) {
     // The payload that just went out over the air actually carried "sw";
     // only now is it safe to stop repeating it. Left false on any failure

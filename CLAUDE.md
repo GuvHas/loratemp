@@ -165,6 +165,15 @@ preamble, sync word 0x12, CRC on), an identical copy of loragateway's, and
 computes from the same profile, so change a value there, never only in one
 place. A change means flashing the gateway and every node in one session.
 
+## Logging
+
+`ILogger::log()` is routine output, `ILogger::error()` a failure (DHT,
+radio init, TX, critical battery). `SerialLogger` filters them by
+`LOG_LEVEL` (0 silent, 1 errors, 2 everything, the default); at 0
+`main.cpp` never starts Serial and `Esp32Clock::idleMs()` skips the UART
+flush before light sleep. Use `error()` for anything someone debugging a
+node in the field needs to see.
+
 ## Known gaps
 
 - A successful send means the radio finished transmitting. The gateway does

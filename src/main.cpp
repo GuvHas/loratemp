@@ -108,7 +108,9 @@ void setup() {
   WiFi.mode(WIFI_OFF);
   esp_bt_controller_disable();
 
+#if LOG_LEVEL > 0
   Serial.begin(115200);
+#endif
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
 
@@ -122,8 +124,10 @@ void setup() {
   bootCount++;
   static char macNodeId[kMacNodeIdLength + 1];
   const char* nodeId = resolveNodeId(NodeId, ESP.getEfuseMac(), macNodeId, sizeof(macNodeId));
+#if LOG_LEVEL >= 2
   Serial.println("\n\n--- Boot #" + String(bootCount) + " ---");
   Serial.println("Node id: " + String(nodeId));
+#endif
 
   DhtSensor sensor(DHTPIN, DHTTYPE);
   LoRaRadioAdapter radio(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN, RST_PIN, DI0_PIN, kRadioProfile,
@@ -131,7 +135,7 @@ void setup() {
   Ssd1306Display display(0x3C, SDA_PIN, SCL_PIN);
   AdcPower power(BAT_PIN, BAT_DIVIDER_RATIO);
   Esp32Clock clock(LIGHT_SLEEP_WAITS);
-  SerialLogger logger;
+  SerialLogger logger(LOG_LEVEL);
 
   // By name: a swapped pair of ints can no longer compile into the wrong
   // fields. Anything not set here keeps its node_config.h default.

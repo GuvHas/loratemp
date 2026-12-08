@@ -516,6 +516,17 @@ void test_node_config_defaults_match_previous_firmware() {
   TEST_ASSERT_EQUAL_INT(100, LORA_RETRY_DELAY_MS);
   TEST_ASSERT_EQUAL_FLOAT(2.0f, BAT_DIVIDER_RATIO);
   TEST_ASSERT_TRUE(TX_LED);
+  TEST_ASSERT_EQUAL_INT(2, LOG_LEVEL);  // everything, as before
+}
+
+// Review O8: 0 silent (Serial never started), 1 errors, 2 everything.
+void test_logLevelAllows() {
+  TEST_ASSERT_FALSE(logLevelAllows(0, kLogError));
+  TEST_ASSERT_FALSE(logLevelAllows(0, kLogInfo));
+  TEST_ASSERT_TRUE(logLevelAllows(1, kLogError));
+  TEST_ASSERT_FALSE(logLevelAllows(1, kLogInfo));
+  TEST_ASSERT_TRUE(logLevelAllows(2, kLogError));
+  TEST_ASSERT_TRUE(logLevelAllows(2, kLogInfo));
 }
 
 // The display cadence is set in minutes, so it keeps its meaning when the
@@ -543,6 +554,7 @@ void test_node_config_struct_defaults() {
 
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_logLevelAllows);
   RUN_TEST(test_node_config_defaults_match_previous_firmware);
   RUN_TEST(test_displayEveryN_from_minutes);
   RUN_TEST(test_node_config_struct_defaults);

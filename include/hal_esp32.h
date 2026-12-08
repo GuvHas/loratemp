@@ -69,7 +69,14 @@ class Esp32Clock : public IClock {
   bool lightSleepWaits_;
 };
 
+// Prints to Serial according to LOG_LEVEL (logLevelAllows()). At level 0
+// main.cpp never starts Serial and nothing is printed.
 class SerialLogger : public ILogger {
  public:
+  explicit SerialLogger(int level) : level_(level) {}
   void log(const char* msg) override;
+  void error(const char* msg) override;
+
+ private:
+  int level_;
 };
