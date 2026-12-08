@@ -79,7 +79,9 @@ the pull request and leave it as a manual check for the owner.
    attempt waits for the radio's TX-done interrupt for at most
    `loraTxTimeoutMs()` (twice the airtime plus 100 ms) and counts as failed
    if it does not arrive. The library's blocking `endPacket()` has no timeout,
-   so do not go back to it.
+   so do not go back to it. The radio is ended (SX127x to sleep) right after
+   the attempts, and on the init-failure path, never later: it must not stay
+   powered through the display hold.
 5. Show the reading on the display on the first boot, every 12th boot, or
    when the sensor or the radio failed. A low battery does not force it: that
    would lengthen every wake when the battery can least afford it.
@@ -119,8 +121,10 @@ increment order without changing the gateway first.
   once a day. The gateway does not acknowledge, so the repeats cover a lost
   packet.
 - `formatPayload()` falls back to a short `"err":"fmt"` payload if the full one
-  does not fit, and to a fixed literal if that does not fit either. The buffer
-  is 192 bytes and a LoRa packet holds at most 255.
+  does not fit, and to a fixed literal if that does not fit either. If even
+  the literal does not fit (or `bufSize` is 0) it returns 0 with an empty
+  string rather than a truncated, invalid fragment. The buffer is 192 bytes
+  and a LoRa packet holds at most 255.
 
 The gateway rejects a payload whose known fields have the wrong type and
 ignores fields it does not know. Add fields gateway-first.

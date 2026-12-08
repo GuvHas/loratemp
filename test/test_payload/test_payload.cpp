@@ -90,13 +90,33 @@ void test_formatPayload_falls_back_when_full_message_does_not_fit() {
 }
 
 void test_formatPayload_falls_back_to_fixed_literal_when_nothing_fits() {
-  char buf[8];  // too small even for the "fmt" fallback message (needs 49)
+  char buf[40];  // fits the fixed literal (30 bytes + NUL) but not the "fmt" message (49)
   SensorReading reading{21.5f, 55.2f, true};
-  formatPayload(buf, sizeof(buf), "GarageTemp", reading, 3.9f, 3.3f, 7, 4, /*includeSwVersion=*/false);
+  int len = formatPayload(buf, sizeof(buf), "GarageTemp", reading, 3.9f, 3.3f, 7, 4,
+                          /*includeSwVersion=*/false);
+  TEST_ASSERT_EQUAL_STRING("{\"id\":\"unknown\",\"err\":\"fmt\"}", buf);
+  TEST_ASSERT_EQUAL(static_cast<int>(strlen(buf)), len);
+}
 
-  // Truncated literal, always null-terminated within bufSize.
-  TEST_ASSERT_EQUAL_STRING("{\"id\":\"", buf);
-  TEST_ASSERT_EQUAL('\0', buf[sizeof(buf) - 1]);
+// Audit 2026-12-07: a buffer too small for even the fixed literal used to
+// get a truncated, invalid JSON fragment, and bufSize 0 reached strlen() on
+// an unterminated buffer. Both now give a valid empty result.
+void test_formatPayload_returns_empty_when_literal_does_not_fit() {
+  char buf[8];
+  memset(buf, 'x', sizeof(buf));
+  SensorReading reading{21.5f, 55.2f, true};
+  int len = formatPayload(buf, sizeof(buf), "GarageTemp", reading, 3.9f, 3.3f, 7, 4,
+                          /*includeSwVersion=*/false);
+  TEST_ASSERT_EQUAL(0, len);
+  TEST_ASSERT_EQUAL('\0', buf[0]);
+}
+
+void test_formatPayload_handles_zero_size_and_null_buffer() {
+  char buf[1] = {'x'};
+  SensorReading reading{21.5f, 55.2f, true};
+  TEST_ASSERT_EQUAL(0, formatPayload(buf, 0, "GarageTemp", reading, 3.9f, 3.3f, 7, 4, false));
+  TEST_ASSERT_EQUAL('x', buf[0]);  // untouched
+  TEST_ASSERT_EQUAL(0, formatPayload(nullptr, 64, "GarageTemp", reading, 3.9f, 3.3f, 7, 4, false));
 }
 
 // ---------- sleepMicros ----------
@@ -432,6 +452,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_formatPayload_omits_sw_field_when_not_requested);
   RUN_TEST(test_formatPayload_falls_back_when_full_message_does_not_fit);
   RUN_TEST(test_formatPayload_falls_back_to_fixed_literal_when_nothing_fits);
+  RUN_TEST(test_formatPayload_returns_empty_when_literal_does_not_fit);
+  RUN_TEST(test_formatPayload_handles_zero_size_and_null_buffer);
 
   RUN_TEST(test_sleepMicros_converts_minutes_to_micros);
 
