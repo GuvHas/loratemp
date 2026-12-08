@@ -105,22 +105,22 @@ class FakeLogger : public ILogger {
 };
 
 inline NodeConfig defaultTestConfig() {
-  return NodeConfig{
-      "TestNode",  // nodeId
-      3,           // dhtMaxRetries
-      2000,        // dhtRetryDelayMs
-      2000,        // dhtSettleDelayMs
-      2,           // loraMaxRetries
-      100,         // loraRetryDelayMs
-      3.3f,        // lowBatVoltage
-      5,           // sleepMinutes
-      12,          // displayEveryN
-      2,           // displaySeconds
-      3.2f,        // criticalBatVoltage
-      60,          // criticalSleepMinutes
-      0,           // sleepJitterMs (0 keeps sleep durations exact in tests)
-      0,           // randomValue
-      false,       // binaryPayload (JSON unless a test opts in)
-      0,           // sessionId (v1 unless a test opts in)
-  };
+  NodeConfig cfg;
+  cfg.nodeId = "TestNode";
+  cfg.dhtMaxRetries = 3;
+  cfg.dhtRetryDelayMs = 2000;
+  cfg.dhtSettleDelayMs = 2000;
+  cfg.loraMaxRetries = 2;
+  cfg.loraRetryDelayMs = 100;
+  cfg.lowBatVoltage = 3.3f;
+  cfg.sleepMinutes = 5;
+  cfg.displayEveryN = 12;
+  cfg.displaySeconds = 2;
+  cfg.criticalBatVoltage = 3.2f;
+  cfg.criticalSleepMinutes = 60;
+  cfg.sleepJitterMs = 0;      // keeps sleep durations exact in tests
+  cfg.randomValue = 0;
+  cfg.binaryPayload = false;  // JSON unless a test opts in
+  cfg.sessionId = 0;          // v1 unless a test opts in
+  return cfg;
 }

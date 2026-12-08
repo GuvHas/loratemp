@@ -43,11 +43,11 @@ fresh start.
 
 ## Packet format
 
-By default (`BINARY_PAYLOAD = true`) the node sends a compact binary frame:
+By default (`BINARY_PAYLOAD` 1) the node sends a compact binary frame:
 22 bytes for a typical reading with a MAC-derived id (24 with `GarageTemp`)
 instead of about 83 bytes of JSON, which cuts airtime at SF9 from about
 472 ms to 206 ms. This needs loragateway #29 or
-later. Set `BINARY_PAYLOAD = false` to send JSON instead:
+later. Build with `-D BINARY_PAYLOAD=0` to send JSON instead:
 
 ```json
 {"id":"GarageTemp","t":21.5,"h":55.2,"v":3.90,"boot":7,"seq":4,"lb":0,"err":"none","sw":"fde884a"}
@@ -75,8 +75,8 @@ gateway uses that name in Home Assistant. Replacing a board gives the node a
 new id, so it shows up as a new device.
 
 To keep a fixed id instead, for example for a node that already has history
-in Home Assistant under that name, set `NodeId` in `src/main.cpp` or build
-with a flag:
+in Home Assistant under that name, build with a flag (or give the node its
+own env, see "Configuration"):
 
 ```sh
 PLATFORMIO_BUILD_FLAGS='-D NODE_ID=\"GarageTemp\"' pio run -e ttgo-lora32-v21 -t upload
@@ -121,31 +121,50 @@ write either file: connect, pick the file and enter its offset.
 
 The prebuilt firmware uses the default settings. Each node takes its id
 from its own MAC address (see "Node id" below), so the same file works for
-every node. To change any other setting, edit `src/main.cpp` and build it
-yourself (see "Building and testing").
+every node. To change any other setting, override it with a build flag and
+build it yourself (see "Building and testing").
 
 Each pull request builds the same files as a workflow artifact, on the run's
 page under **Artifacts** (needs a GitHub sign-in).
 
 ## Configuration
 
-Settings are constants at the top of `src/main.cpp`.
+Every setting has a default in `include/node_config.h`. Override one for a
+build with a `-D` flag, or give a node its own env in `platformio.ini`:
 
-| Constant | Default | Meaning |
+```ini
+[env:garage]
+extends = env:ttgo-lora32-v21
+build_flags = -D NODE_ID=\"GarageTemp\" -D LORA_TX_POWER_DBM=10
+```
+
+then `pio run -e garage -t upload`. The build refuses values that make no
+sense, such as TX power above 14 dBm.
+
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `NodeId` | `""` | Fixed node id; empty derives it from the MAC (see "Node id") |
+| `NODE_ID` | `""` | Fixed node id; empty derives it from the MAC (see "Node id") |
 | `SLEEP_MINUTES` | 5 | Time between readings |
 | `SLEEP_JITTER_MS` | 5000 | Random offset applied to each sleep, ± |
 | `LOW_BAT_VOLTAGE` | 3.5 | Below this the packet carries `lb: 1` |
 | `CRITICAL_BAT_VOLTAGE` | 3.3 | Below this the node sleeps `CRITICAL_SLEEP_MINUTES` |
 | `CRITICAL_SLEEP_MINUTES` | 60 | Sleep time on a critical battery |
-| `BINARY_PAYLOAD` | `true` | Binary frame (`true`) or JSON (`false`) |
-| `LORA_SF` | 9 | Spreading factor, must match the gateway |
-| `LORA_TX_POWER` | 14 | TX power in dBm |
-| `DISPLAY_EVERY_N` | 12 | Show the OLED every Nth boot |
+| `BAT_DIVIDER_RATIO` | 2.0 | Battery divider on the board |
+| `BINARY_PAYLOAD` | 1 | Binary frame (1) or JSON (0) |
+| `LORA_TX_POWER_DBM` | 14 | TX power in dBm, 2 to 14 |
+| `LORA_MAX_RETRIES` | 2 | Send attempts per wake |
+| `LORA_RETRY_DELAY_MS` | 100 | Pause between send attempts |
+| `TX_LED` | 1 | Light the board LED while sending (0 saves a little) |
+| `DHT_SETTLE_MS` | 2000 | Wait after powering the DHT22 |
+| `DHT_MAX_RETRIES` | 2 | DHT22 read attempts |
+| `DHT_RETRY_MS` | 2000 | Wait between DHT22 attempts |
+| `DISPLAY_EVERY_MINUTES` | 60 | Show the OLED about this often (and on the first boot); 0 for first boot only |
 | `DISPLAY_SECONDS` | 2 | How long the OLED stays on |
-| `LIGHT_SLEEP_WAITS` | `true` | Spend sensor and display waits in light sleep; set `false` if the sensor or display misbehaves |
+| `LIGHT_SLEEP_WAITS` | 1 | Spend sensor and display waits in light sleep; 0 if the sensor or display misbehaves |
 | `CPU_MHZ` | 80 | CPU frequency |
+
+Spreading factor and the other radio settings are in
+`include/radio_profile.h` and must match the gateway.
 
 ## Building and testing
 

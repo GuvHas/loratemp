@@ -31,7 +31,8 @@ Stage files by name and leave `.pio/` out of commits.
 | `include/hal.h` | Interfaces for sensor, radio, display, power, clock and logger. |
 | `include/hal_esp32.h`, `src/hal_esp32.cpp` | ESP32 implementations of those interfaces. |
 | `include/orchestrator.h`, `src/orchestrator.cpp` | `runNode()`: one full wake cycle. Uses only `hal.h`. |
-| `src/main.cpp` | Per-node configuration, pin map, RTC-persisted counters, wiring. |
+| `include/node_config.h` | Every per-node setting with an `#ifndef` default, overridable with `-D` from `platformio.ini`; `static_assert`s reject nonsense values. `NodeConfig` (in `orchestrator.h`) defaults each member to these. |
+| `src/main.cpp` | Pin map, RTC-persisted counters, wiring; fills `NodeConfig` by member name. |
 | `scripts/inject_git_version.py` | Injects the git short hash as `NODE_FW_VERSION`. |
 | `test/test_payload`, `test/test_orchestrator` | Unity tests. `fakes.h` has fakes for every `hal.h` interface. |
 
@@ -89,8 +90,8 @@ the pull request and leave it as a manual check for the owner.
    `SLEEP_JITTER_MS` either way, or for `CRITICAL_SLEEP_MINUTES` when the
    battery is below `CRITICAL_BAT_VOLTAGE`. The packet is still sent first.
 
-`NodeId`, the sleep interval and TX power are constants at the top of
-`src/main.cpp`; the shared radio settings are in `include/radio_profile.h`. `NodeId` defaults to empty (or the `NODE_ID` build flag), and
+Node settings (`NODE_ID`, the sleep interval, TX power, ...) are in
+`include/node_config.h`; the shared radio settings are in `include/radio_profile.h`. `NODE_ID` defaults to empty, and
 `resolveNodeId()` then derives the id from the MAC: `n-` plus the last 3 MAC
 bytes in hex, 8 bytes in total. A fixed id still wins, so a node can keep an
 id that already has history in Home Assistant. The readable name lives on
@@ -123,7 +124,7 @@ first.
 {"id":"GarageTemp","t":21.5,"h":55.2,"v":3.90,"boot":7,"seq":4,"lb":0,"err":"none","sw":"fde884a"}
 ```
 
-- `id` is the resolved node id, `n-xxxxxx` unless a fixed `NodeId` is set.
+- `id` is the resolved node id, `n-xxxxxx` unless a fixed `NODE_ID` is set.
 - `t` and `h` are `null` and `err` is `"dht"` when the sensor read failed.
 - `seq` is `txCount`. `lb` is 1 when the battery is below `LOW_BAT_VOLTAGE`.
 - `sw` is `NODE_FW_VERSION`. `shouldReportVersion()` decides when it goes
@@ -148,7 +149,7 @@ reading instead of ~83, about 206 ms on air at SF9 instead of 472 ms. The
 layout is defined in loragateway's CLAUDE.md ("Binary frame v1"). The hex
 vectors in `test/test_payload/test_payload.cpp` are copied from loragateway's
 `test_parser.cpp`; change both together. The gateway accepts both formats,
-so `BINARY_PAYLOAD = false` goes back to JSON (which has no session id).
+so `-D BINARY_PAYLOAD=0` goes back to JSON (which has no session id).
 
 Frames carry the v2 session id (flag bit 3, 4 bytes at the end), which needs
 loragateway with v2 support: older gateways reject the longer frame. Flash

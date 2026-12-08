@@ -3,34 +3,38 @@
 #include <cstdint>
 
 #include "hal.h"
+#include "node_config.h"
 #include "payload.h"
 
+// Filled by name in main.cpp. Every member defaults to its node_config.h
+// value, so a member that is not set still gets a sane one.
 struct NodeConfig {
-  const char* nodeId;
-  int dhtMaxRetries;
-  int dhtRetryDelayMs;
-  int dhtSettleDelayMs;
-  int loraMaxRetries;
-  int loraRetryDelayMs;
-  float lowBatVoltage;
-  int sleepMinutes;
-  int displayEveryN;
-  int displaySeconds;
+  const char* nodeId = NODE_ID;
+  int dhtMaxRetries = DHT_MAX_RETRIES;
+  int dhtRetryDelayMs = DHT_RETRY_MS;
+  int dhtSettleDelayMs = DHT_SETTLE_MS;
+  int loraMaxRetries = LORA_MAX_RETRIES;
+  int loraRetryDelayMs = LORA_RETRY_DELAY_MS;
+  float lowBatVoltage = LOW_BAT_VOLTAGE;
+  int sleepMinutes = SLEEP_MINUTES;
+  // Show the display every Nth boot (see displayEveryNFromMinutes()).
+  int displayEveryN = displayEveryNFromMinutes(DISPLAY_EVERY_MINUTES, SLEEP_MINUTES);
+  int displaySeconds = DISPLAY_SECONDS;
   // Below this the node still sends, then sleeps criticalSleepMinutes
   // instead of sleepMinutes to stop draining a nearly empty cell.
-  float criticalBatVoltage;
-  int criticalSleepMinutes;
+  float criticalBatVoltage = CRITICAL_BAT_VOLTAGE;
+  int criticalSleepMinutes = CRITICAL_SLEEP_MINUTES;
   // Each sleep is offset by up to +/- sleepJitterMs so nodes powered up
   // together drift apart instead of colliding on every wake.
-  int sleepJitterMs;
+  int sleepJitterMs = SLEEP_JITTER_MS;
   // A fresh random number for this wake (esp_random() on hardware); fixed
   // in tests so sleep durations are predictable.
-  uint32_t randomValue;
+  uint32_t randomValue = 0;
   // Send the compact binary frame (see encodeFrame()) instead of JSON. The
   // gateway must already decode it (loragateway #29 or later).
-  bool binaryPayload;
+  bool binaryPayload = BINARY_PAYLOAD != 0;
   // v2 session id for binary frames (see pickSessionId()); 0 sends v1.
-  uint32_t sessionId;
+  uint32_t sessionId = 0;
 };
 
 struct NodeOutcome {

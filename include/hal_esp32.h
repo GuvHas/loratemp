@@ -23,7 +23,7 @@ class DhtSensor : public ISensor {
 class LoRaRadioAdapter : public ILoRaRadio {
  public:
   LoRaRadioAdapter(int sckPin, int misoPin, int mosiPin, int ssPin, int rstPin, int di0Pin,
-                    const RadioProfile& radio, int txPowerDbm, int ledPin);
+                    const RadioProfile& radio, int txPowerDbm, int ledPin);  // ledPin -1: no TX LED
   bool begin() override;
   bool send(const uint8_t* data, size_t len) override;
   void end() override;
@@ -48,11 +48,12 @@ class Ssd1306Display : public IDisplay {
 
 class AdcPower : public IPower {
  public:
-  explicit AdcPower(int batPin);
+  AdcPower(int batPin, float dividerRatio);
   float readBatteryVoltage() override;
 
  private:
   int batPin_;
+  float dividerRatio_;
 };
 
 class Esp32Clock : public IClock {

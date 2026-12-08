@@ -80,13 +80,13 @@ bool LoRaRadioAdapter::send(const uint8_t* data, size_t len) {
   uint32_t timeoutMs = loraTxTimeoutMs(len, radio_);
 
   s_txDone = false;
-  digitalWrite(ledPin_, HIGH);
+  if (ledPin_ >= 0) digitalWrite(ledPin_, HIGH);
   LoRa.endPacket(true);
   uint32_t start = millis();
   while (!s_txDone && millis() - start < timeoutMs) {
     delay(1);
   }
-  digitalWrite(ledPin_, LOW);
+  if (ledPin_ >= 0) digitalWrite(ledPin_, LOW);
 
   if (!s_txDone) {
     LoRa.idle();  // abort the transmission so a retry starts clean
@@ -97,7 +97,7 @@ bool LoRaRadioAdapter::send(const uint8_t* data, size_t len) {
 
 void LoRaRadioAdapter::end() {
   LoRa.end();
-  digitalWrite(ledPin_, LOW);
+  if (ledPin_ >= 0) digitalWrite(ledPin_, LOW);
 }
 
 // ---------- Ssd1306Display ----------
@@ -131,7 +131,7 @@ void Ssd1306Display::off() { display_.displayOff(); }
 
 // ---------- AdcPower ----------
 
-AdcPower::AdcPower(int batPin) : batPin_(batPin) {}
+AdcPower::AdcPower(int batPin, float dividerRatio) : batPin_(batPin), dividerRatio_(dividerRatio) {}
 
 float AdcPower::readBatteryVoltage() {
   // analogReadMilliVolts() applies the chip's eFuse ADC calibration. The old
@@ -143,8 +143,8 @@ float AdcPower::readBatteryVoltage() {
   for (int i = 0; i < samples; i++) {
     totalMv += analogReadMilliVolts(batPin_);
   }
-  // The board's battery divider halves the voltage.
-  return (static_cast<float>(totalMv) / samples) * 2.0f / 1000.0f;
+  // The board's battery divider (BAT_DIVIDER_RATIO, 2 on the T3 V1.6.1).
+  return (static_cast<float>(totalMv) / samples) * dividerRatio_ / 1000.0f;
 }
 
 // ---------- Esp32Clock ----------

@@ -6,54 +6,14 @@
 #include <esp_task_wdt.h>
 
 #include "hal_esp32.h"
+#include "node_config.h"
 #include "orchestrator.h"
 
-// ==========================================
-//              USER CONFIGURATION
-// ==========================================
-// Node id sent with every reading. Empty (the default) derives it from the
-// chip's MAC as "n-" + 6 hex digits, so every node can run the same
-// firmware; give it a readable name on the gateway's /devices page. Set a
-// fixed id here, or build with -D NODE_ID=\"GarageTemp\", to keep an id a
-// node already has in Home Assistant.
-#ifndef NODE_ID
-#define NODE_ID ""
-#endif
-const char* NodeId = NODE_ID;
-const int SLEEP_MINUTES = 5;
-const int DISPLAY_SECONDS = 2;       // How long to show data on OLED before sleep
-// Voltage threshold for the low battery warning (lb). The old, uncalibrated
-// reading was about 0.25 V low (3.93 V vs 4.18 V calibrated on the same
-// battery), so the old 3.3 V threshold really fired around 3.5 V; 3.5 V keeps
-// the warning at the same real battery level.
-const float LOW_BAT_VOLTAGE = 3.5f;
-// Below this the node still sends (with lb:1), then sleeps CRITICAL_SLEEP_MINUTES
-// to protect a nearly empty LiPo from over-discharge.
-const float CRITICAL_BAT_VOLTAGE = 3.3f;
-const int CRITICAL_SLEEP_MINUTES = 60;
-// Each sleep is offset by a random amount up to +/- this, so nodes powered
-// up together do not keep transmitting at the same moment.
-const int SLEEP_JITTER_MS = 5000;
-// Send the 24-byte binary frame instead of ~83 bytes of JSON: about 206 ms
-// on air at SF9 instead of 472 ms. Needs loragateway #29 or later on the
-// gateway; set false to go back to JSON.
-const bool BINARY_PAYLOAD = true;
+// Per-node settings (sleep interval, battery thresholds, TX power, ...) are
+// in include/node_config.h, each overridable with -D from platformio.ini.
 // Frequency, spreading factor and the other radio settings are in
 // include/radio_profile.h, shared with the gateway.
-
-// Power saving options
-// TX power in dBm at the radio (2-20, lower = less range but saves battery).
-// The 868.0-868.6 MHz sub-band allows 25 mW ERP (14 dBm ERP). ERP is what
-// leaves the antenna relative to a dipole: this setting plus antenna gain
-// in dBd minus cable loss. 14 dBm stays inside it with the stock antenna
-// (about 2 dBi, 0 dBd); lower it by the extra gain of a better antenna.
-const int LORA_TX_POWER = 14;
-const int DISPLAY_EVERY_N = 12;      // Show OLED every Nth boot (12 = ~1hr at 5min sleep). 1 = always
-const int CPU_MHZ = 80;              // CPU frequency (80 is plenty for sensor work, default 240)
-// Spend the DHT settle time and the OLED hold in light sleep (~1 mA) instead
-// of a busy delay (~25 mA at 80 MHz). Set false to rule it out if the sensor
-// or display misbehaves on a board.
-const bool LIGHT_SLEEP_WAITS = true;
+const char* NodeId = NODE_ID;
 
 // ==========================================
 //           HARDWARE PINS (TTGO V1.6)
@@ -74,7 +34,6 @@ const bool LIGHT_SLEEP_WAITS = true;
 // DHT Sensor
 #define DHTPIN   13
 #define DHTTYPE  DHT22
-#define DHT_MAX_RETRIES 2  // 1 attempt + 1 retry; each retry waits 2 s for the DHT22
 
 // Upper bound on one wake. A normal wake takes a few seconds (the worst
 // healthy case, with every DHT retry, both LoRa attempts timing out and the
@@ -151,6 +110,7 @@ void setup() {
 
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
 
   // Before any ADC use: the entropy source borrows the SAR ADC.
   drawSessionIdIfNeeded();
@@ -167,30 +127,18 @@ void setup() {
 
   DhtSensor sensor(DHTPIN, DHTTYPE);
   LoRaRadioAdapter radio(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN, RST_PIN, DI0_PIN, kRadioProfile,
-                          LORA_TX_POWER, LED_PIN);
+                          LORA_TX_POWER_DBM, TX_LED ? LED_PIN : -1);
   Ssd1306Display display(0x3C, SDA_PIN, SCL_PIN);
-  AdcPower power(BAT_PIN);
+  AdcPower power(BAT_PIN, BAT_DIVIDER_RATIO);
   Esp32Clock clock(LIGHT_SLEEP_WAITS);
   SerialLogger logger;
 
-  NodeConfig cfg{
-      nodeId,             // nodeId
-      DHT_MAX_RETRIES,    // dhtMaxRetries
-      2000,               // dhtRetryDelayMs
-      2000,               // dhtSettleDelayMs
-      2,                  // loraMaxRetries (1 initial attempt + 1 retry, matching original)
-      100,                // loraRetryDelayMs
-      LOW_BAT_VOLTAGE,    // lowBatVoltage
-      SLEEP_MINUTES,      // sleepMinutes
-      DISPLAY_EVERY_N,    // displayEveryN
-      DISPLAY_SECONDS,    // displaySeconds
-      CRITICAL_BAT_VOLTAGE,    // criticalBatVoltage
-      CRITICAL_SLEEP_MINUTES,  // criticalSleepMinutes
-      SLEEP_JITTER_MS,         // sleepJitterMs
-      wakeRandom(),            // randomValue
-      BINARY_PAYLOAD,          // binaryPayload
-      sessionId,               // sessionId (v2 frames; see drawSessionIdIfNeeded())
-  };
+  // By name: a swapped pair of ints can no longer compile into the wrong
+  // fields. Anything not set here keeps its node_config.h default.
+  NodeConfig cfg;
+  cfg.nodeId = nodeId;
+  cfg.randomValue = wakeRandom();
+  cfg.sessionId = sessionId;  // v2 frames; see drawSessionIdIfNeeded()
 
   // runNode() emits its own diagnostics (via logger) before it sleeps, since
   // clock.deepSleep() never returns on real hardware — anything logged here
