@@ -756,6 +756,345 @@ void test_sleep_called_exactly_once_when_lora_init_fails() {
   TEST_ASSERT_EQUAL(1, clock.sleepCalls);
 }
 
+// ---------- Review Q6: plausibility and low-battery hysteresis ----------
+
+struct Q6Rig {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  FakeRadio radio;
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 0;
+  bool versionReported = true;
+  NodeOutcome run(NodeRtcState* rtc) {
+    radio.queuedSendResults = {true};
+    return runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger, rtc);
+  }
+};
+
+void test_implausible_dht_read_is_retried() {
+  Q6Rig rig;
+  rig.sensor.queuedReads = {{150.0f, 55.0f, true}, {21.5f, 55.2f, true}};
+  NodeOutcome outcome = rig.run(nullptr);
+  TEST_ASSERT_TRUE(outcome.dhtOk);
+  TEST_ASSERT_EQUAL(2, rig.sensor.readCalls);
+  TEST_ASSERT_NOT_NULL(strstr(outcome.payload, "\"t\":21.5"));
+}
+
+void test_only_implausible_dht_reads_count_as_sensor_failure() {
+  Q6Rig rig;
+  rig.cfg.dhtMaxRetries = 2;
+  rig.sensor.queuedReads = {{21.0f, 101.0f, true}, {-41.0f, 50.0f, true}};
+  NodeOutcome outcome = rig.run(nullptr);
+  TEST_ASSERT_FALSE(outcome.dhtOk);
+  TEST_ASSERT_NOT_NULL(strstr(outcome.payload, "\"t\":null"));
+  TEST_ASSERT_NOT_NULL(strstr(outcome.payload, "\"err\":\"dht\""));
+}
+
+static bool payloadLowBattery(const NodeOutcome& o) { return strstr(o.payload, "\"lb\":1") != nullptr; }
+
+void test_low_battery_flag_has_hysteresis() {
+  Q6Rig rig;
+  rig.cfg.lowBatVoltage = 3.50f;
+  rig.cfg.lowBatClearVoltage = 3.55f;
+  NodeRtcState rtc;
+  const struct { float v; bool lb; } steps[] = {
+      {3.52f, false}, {3.49f, true}, {3.53f, true}, {3.54f, true}, {3.56f, false}, {3.52f, false}};
+  for (const auto& step : steps) {
+    rig.sensor = FakeSensor();
+    rig.sensor.queuedReads = {{21.5f, 55.2f, true}};
+    rig.power.voltage = step.v;
+    NodeOutcome outcome = rig.run(&rtc);
+    TEST_ASSERT_EQUAL_MESSAGE(step.lb, payloadLowBattery(outcome), outcome.payload);
+    TEST_ASSERT_EQUAL(step.lb, rtc.lowBattery);
+  }
+}
+
+void test_low_battery_hysteresis_in_binary_frame() {
+  Q6Rig rig;
+  rig.cfg.binaryPayload = true;
+  rig.cfg.lowBatVoltage = 3.50f;
+  rig.cfg.lowBatClearVoltage = 3.55f;
+  NodeRtcState rtc;
+  rtc.lowBattery = true;
+  rig.sensor.queuedReads = {{21.5f, 55.2f, true}};
+  rig.power.voltage = 3.53f;
+  NodeOutcome outcome = rig.run(&rtc);
+  // "frame C1" then the flags byte in hex: bit 0 is lb.
+  TEST_ASSERT_EQUAL_STRING_LEN("frame C1", outcome.payload, 8);
+  unsigned flags = 0;
+  TEST_ASSERT_EQUAL(1, sscanf(outcome.payload + 8, "%2x", &flags));
+  TEST_ASSERT_EQUAL_UINT(1, flags & 1u);
+}
+
+void test_without_rtc_state_low_battery_uses_plain_threshold() {
+  Q6Rig rig;
+  rig.cfg.lowBatVoltage = 3.50f;
+  rig.cfg.lowBatClearVoltage = 3.55f;
+  rig.sensor.queuedReads = {{21.5f, 55.2f, true}};
+  rig.power.voltage = 3.53f;
+  TEST_ASSERT_FALSE(payloadLowBattery(rig.run(nullptr)));
+}
+
+// ---------- Review A2: reset reason and fault counters ----------
+
+static std::string hexTail(const std::string& frame, size_t n) {
+  static const char* kHex = "0123456789ABCDEF";
+  std::string out;
+  for (size_t i = frame.size() >= n ? frame.size() - n : 0; i < frame.size(); i++) {
+    out.push_back(kHex[static_cast<uint8_t>(frame[i]) >> 4]);
+    out.push_back(kHex[static_cast<uint8_t>(frame[i]) & 0x0F]);
+  }
+  return out;
+}
+
+struct A2Rig {
+  NodeConfig cfg = defaultTestConfig();
+  FakeSensor sensor;
+  FakeRadio radio;
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  NodeRtcState rtc;
+  NodeFaultState faults;
+  A2Rig() {
+    cfg.binaryPayload = true;
+    cfg.sessionId = 0x01020304u;
+    noteReset(faults, kResetPowerOn);
+  }
+  const std::string& wake(bool sendOk = true, bool beginOk = true) {
+    sensor = FakeSensor();
+    sensor.queuedReads = {{21.5f, 55.2f, true}};
+    radio = FakeRadio();
+    radio.beginResult = beginOk;
+    radio.queuedSendResults = {sendOk, sendOk};
+    runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger, &rtc, &faults);
+    static const std::string kNone;
+    return radio.sentPayloads.empty() ? kNone : radio.sentPayloads[0];
+  }
+};
+
+void test_first_sends_after_reset_carry_health() {
+  A2Rig rig;
+  noteReset(rig.faults, kResetTaskWdt);
+  rig.txCount = 0;  // RTC counters start over after a reset
+  rig.versionReported = false;
+  const std::string& frame = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(frame[1]) & 0x10);
+  // ext_len 8: reset reason 6 (task watchdog), counters 1 / 0 / 0.
+  TEST_ASSERT_EQUAL_STRING("08010106030301" "0000", hexTail(frame, 9).c_str());
+}
+
+void test_steady_wakes_carry_no_extension() {
+  A2Rig rig;
+  rig.wake();          // txCount 11: past the first 3, nothing new
+  TEST_ASSERT_EQUAL_HEX8(0x00, static_cast<uint8_t>(rig.radio.sentPayloads[0][1]) & 0x10);
+  TEST_ASSERT_EQUAL(3 + 8 + 11 + 4, (int)rig.radio.sentPayloads[0].size());
+}
+
+void test_changed_counters_are_reported_once() {
+  A2Rig rig;
+  rig.wake();
+  noteReset(rig.faults, kResetBrownout);  // e.g. a brownout during TX
+  const std::string first = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(first[1]) & 0x10);
+  TEST_ASSERT_EQUAL_STRING("08010109030300" "0100", hexTail(first, 9).c_str());
+  const std::string second = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x00, static_cast<uint8_t>(second[1]) & 0x10);
+}
+
+void test_failed_send_keeps_health_pending() {
+  A2Rig rig;
+  rig.wake();
+  noteReset(rig.faults, kResetPanic);
+  rig.wake(/*sendOk=*/false);
+  const std::string again = rig.wake();
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(again[1]) & 0x10);
+}
+
+void test_radio_init_failure_is_counted_and_reported() {
+  A2Rig rig;
+  rig.wake();
+  rig.wake(true, /*beginOk=*/false);
+  TEST_ASSERT_EQUAL_UINT8(1, rig.faults.counts.radioInitFailures);
+  const std::string next = rig.wake();
+  TEST_ASSERT_EQUAL_STRING("08010101030300" "0001", hexTail(next, 9).c_str());
+}
+
+void test_json_mode_sends_no_extension() {
+  A2Rig rig;
+  rig.cfg.binaryPayload = false;
+  noteReset(rig.faults, kResetBrownout);
+  const std::string payload = rig.wake();
+  TEST_ASSERT_EQUAL('{', payload[0]);
+}
+
+// ---------- Review O2: battery-tiered interval ----------
+
+static uint64_t sleepAt(float volts, float tier) {
+  NodeConfig cfg = defaultTestConfig();  // sleep 5, critical 60 below 3.2
+  cfg.tierBatVoltage = tier;
+  cfg.tierSleepMinutes = 10;
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  power.voltage = volts;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  runNode(cfg, 2, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  return clock.sleptMicros;
+}
+
+void test_battery_tier_sleeps_longer_below_tier_voltage() {
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(5), sleepAt(3.90f, 3.6f));
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(10), sleepAt(3.59f, 3.6f));
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(60), sleepAt(3.10f, 3.6f));  // critical wins
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(5), sleepAt(3.59f, 0.0f));   // tier off
+}
+
+// ---------- Review O1: send on change with a heartbeat ----------
+
+struct O1Rig {
+  NodeConfig cfg = defaultTestConfig();
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  FakeRadio radio;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  NodeRtcState rtc;
+  O1Rig() {
+    cfg.binaryPayload = true;
+    cfg.sessionId = 0x01020304u;
+    cfg.sendOnChange = true;
+    cfg.heartbeatMinutes = 30;
+    cfg.deadbandTempC = 0.2f;
+    cfg.deadbandHumidityPct = 2.0f;
+    cfg.deadbandVolts = 0.05f;
+  }
+  // One wake; returns true if it transmitted.
+  bool wake(float t, float h = 55.0f, float v = 3.90f, bool valid = true, bool sendOk = true) {
+    FakeSensor sensor;
+    sensor.queuedReads = {{t, h, valid}, {t, h, valid}};
+    radio = FakeRadio();
+    radio.queuedSendResults = {sendOk, sendOk};
+    power.voltage = v;
+    clock = FakeClock();
+    runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger, &rtc);
+    return radio.sendCalls > 0;
+  }
+};
+
+void test_unchanged_reading_is_not_sent() {
+  O1Rig rig;
+  TEST_ASSERT_TRUE(rig.wake(21.5f));   // nothing sent yet: always send
+  uint32_t seq = rig.txCount;
+  TEST_ASSERT_FALSE(rig.wake(21.6f));  // within 0.2 C
+  TEST_ASSERT_EQUAL(0, rig.radio.beginCalls);  // radio never powered
+  TEST_ASSERT_EQUAL_UINT32(seq, rig.txCount);  // seq only counts sends
+  TEST_ASSERT_EQUAL(1, rig.clock.sleepCalls);
+  TEST_ASSERT_EQUAL_UINT64(sleepMicros(5), rig.clock.sleptMicros);
+}
+
+void test_change_beyond_deadband_is_sent() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(21.7f));              // t moved 0.2 C
+  TEST_ASSERT_TRUE(rig.wake(21.7f, 57.0f));       // h moved 2 %
+  TEST_ASSERT_TRUE(rig.wake(21.7f, 57.0f, 3.85f)); // v moved 50 mV
+  TEST_ASSERT_FALSE(rig.wake(21.7f, 57.0f, 3.85f));
+}
+
+void test_deadband_compares_with_last_sent_not_last_read() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_FALSE(rig.wake(21.6f));
+  TEST_ASSERT_TRUE(rig.wake(21.7f));  // creeping drift still gets sent
+}
+
+void test_heartbeat_sends_at_least_every_interval() {
+  O1Rig rig;
+  rig.wake(21.5f);  // sent at minute 0
+  // Wakes at 5, 10, 15, 20, 25 min skip; skipping at 30 would leave a 35
+  // min gap, so the wake at 30 sends.
+  for (int i = 0; i < 5; i++) TEST_ASSERT_FALSE_MESSAGE(rig.wake(21.5f), "skip");
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+  TEST_ASSERT_FALSE(rig.wake(21.5f));
+}
+
+void test_sensor_failure_and_low_battery_change_are_sent() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(21.5f, 55.0f, 3.90f, /*valid=*/false));
+  TEST_ASSERT_FALSE(rig.wake(21.5f, 55.0f, 3.90f, false));  // still failed: no news
+  TEST_ASSERT_TRUE(rig.wake(21.5f));                        // recovered
+  rig.cfg.lowBatVoltage = 3.95f;                            // lb flips at the same voltage
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+}
+
+void test_failed_send_is_retried_next_wake() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(22.0f, 55.0f, 3.90f, true, /*sendOk=*/false));
+  TEST_ASSERT_TRUE(rig.wake(22.0f));  // unchanged since the failed try, still owed
+  TEST_ASSERT_FALSE(rig.wake(22.0f));
+}
+
+void test_version_report_forces_a_send() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  rig.versionReported = false;
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+}
+
+void test_send_on_change_frames_announce_max_interval() {
+  O1Rig rig;
+  rig.wake(21.5f);
+  const std::string& f = rig.radio.sentPayloads[0];
+  TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(f[1]) & 0x10);
+  TEST_ASSERT_EQUAL_STRING("0302011E", hexTail(f, 4).c_str());  // 30 min
+  // On a critical battery the gap is the 60 min sleep, and every wake sends.
+  rig.wake(21.5f, 55.0f, 3.10f);
+  TEST_ASSERT_EQUAL_STRING("0302013C", hexTail(rig.radio.sentPayloads[0], 4).c_str());
+  TEST_ASSERT_TRUE(rig.wake(21.5f, 55.0f, 3.10f));
+}
+
+void test_json_mode_never_skips() {
+  O1Rig rig;
+  rig.cfg.binaryPayload = false;  // JSON cannot announce the interval
+  rig.wake(21.5f);
+  TEST_ASSERT_TRUE(rig.wake(21.5f));
+}
+
+void test_without_rtc_state_every_wake_sends() {
+  NodeConfig cfg = defaultTestConfig();
+  cfg.sendOnChange = true;
+  cfg.binaryPayload = true;
+  FakeSensor sensor;
+  sensor.queuedReads = {{21.5f, 55.2f, true}};
+  FakeRadio radio;
+  radio.queuedSendResults = {true};
+  FakeDisplay display;
+  FakePower power;
+  FakeClock clock;
+  FakeLogger logger;
+  uint32_t txCount = 10;
+  bool versionReported = true;
+  runNode(cfg, 12, txCount, versionReported, sensor, radio, display, power, clock, logger);
+  TEST_ASSERT_EQUAL(1, radio.sendCalls);
+}
+
 // ---------- Review O8: log levels ----------
 
 void test_failures_are_logged_as_errors() {
@@ -816,6 +1155,28 @@ int main(int argc, char** argv) {
   RUN_TEST(test_failures_are_logged_as_errors);
   RUN_TEST(test_radio_init_failure_is_an_error);
   RUN_TEST(test_normal_wake_logs_no_errors);
+  RUN_TEST(test_battery_tier_sleeps_longer_below_tier_voltage);
+  RUN_TEST(test_unchanged_reading_is_not_sent);
+  RUN_TEST(test_change_beyond_deadband_is_sent);
+  RUN_TEST(test_deadband_compares_with_last_sent_not_last_read);
+  RUN_TEST(test_heartbeat_sends_at_least_every_interval);
+  RUN_TEST(test_sensor_failure_and_low_battery_change_are_sent);
+  RUN_TEST(test_failed_send_is_retried_next_wake);
+  RUN_TEST(test_version_report_forces_a_send);
+  RUN_TEST(test_send_on_change_frames_announce_max_interval);
+  RUN_TEST(test_json_mode_never_skips);
+  RUN_TEST(test_without_rtc_state_every_wake_sends);
+  RUN_TEST(test_first_sends_after_reset_carry_health);
+  RUN_TEST(test_steady_wakes_carry_no_extension);
+  RUN_TEST(test_changed_counters_are_reported_once);
+  RUN_TEST(test_failed_send_keeps_health_pending);
+  RUN_TEST(test_radio_init_failure_is_counted_and_reported);
+  RUN_TEST(test_json_mode_sends_no_extension);
+  RUN_TEST(test_implausible_dht_read_is_retried);
+  RUN_TEST(test_only_implausible_dht_reads_count_as_sensor_failure);
+  RUN_TEST(test_low_battery_flag_has_hysteresis);
+  RUN_TEST(test_low_battery_hysteresis_in_binary_frame);
+  RUN_TEST(test_without_rtc_state_low_battery_uses_plain_threshold);
 
   RUN_TEST(test_dht_succeeds_on_first_attempt);
   RUN_TEST(test_dht_retries_then_succeeds);

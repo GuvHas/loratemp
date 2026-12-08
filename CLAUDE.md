@@ -71,24 +71,33 @@ the pull request and leave it as a manual check for the owner.
 `setup()` increments `bootCount`, builds the adapters and calls `runNode()`:
 
 1. Wait `dhtSettleDelayMs` for the DHT22 (it is not always powered), then
-   read it, up to 2 attempts 2 s apart. Waits that need time but not the
+   read it, up to 2 attempts 2 s apart. A read outside the DHT22's range
+   (-40 to 80 °C, 0 to 100 %, `isPlausibleReading()`) counts as failed. Waits that need time but not the
    CPU (the settle, DHT retries, the OLED hold) use `IClock::idleMs()`, which
    is light sleep on hardware. Short waits around the radio use `delayMs()`.
 2. Read the battery voltage.
-3. Start the radio. If that fails, sleep without sending.
-4. Increment `txCount`, build the payload, send it, up to 2 attempts. Each
+3. Pick this wake's sleep: `CRITICAL_SLEEP_MINUTES` below
+   `CRITICAL_BAT_VOLTAGE`, `TIER_SLEEP_MINUTES` below `TIER_BAT_VOLTAGE`
+   (O2), else `SLEEP_MINUTES`. With send on change (O1, binary frames and a
+   `NodeRtcState` only), skip the send and sleep when t, h and v all moved
+   less than their deadbands since the last successful send, `err` and
+   `lb` are unchanged, no version or health report is due, and skipping
+   would not stretch the gap past `HEARTBEAT_MINUTES`. A skipped wake never
+   starts the radio and does not increment `txCount`, so the gateway sees
+   no gap in `seq`.
+4. Start the radio. If that fails, sleep without sending.
+5. Increment `txCount`, build the payload, send it, up to 2 attempts. Each
    attempt waits for the radio's TX-done interrupt for at most
    `loraTxTimeoutMs()` (twice the airtime plus 100 ms) and counts as failed
    if it does not arrive. The library's blocking `endPacket()` has no timeout,
    so do not go back to it. The radio is ended (SX127x to sleep) right after
    the attempts, and on the init-failure path, never later: it must not stay
    powered through the display hold.
-5. Show the reading on the display on the first boot, every 12th boot, or
+6. Show the reading on the display on the first boot, every 12th boot, or
    when the sensor or the radio failed. A low battery does not force it: that
    would lengthen every wake when the battery can least afford it.
-6. Deep sleep for `SLEEP_MINUTES`, offset by a random amount up to
-   `SLEEP_JITTER_MS` either way, or for `CRITICAL_SLEEP_MINUTES` when the
-   battery is below `CRITICAL_BAT_VOLTAGE`. The packet is still sent first.
+7. Deep sleep for the minutes picked in step 3, offset by a random amount
+   up to `SLEEP_JITTER_MS` either way. The packet is still sent first.
 
 Node settings (`NODE_ID`, the sleep interval, TX power, ...) are in
 `include/node_config.h`; the shared radio settings are in `include/radio_profile.h`. `NODE_ID` defaults to empty, and
@@ -99,7 +108,8 @@ the gateway (`/devices`), not on the node.
 
 ## State that survives deep sleep
 
-`bootCount`, `txCount`, `versionReported` and `sessionId` are `RTC_DATA_ATTR`.
+`bootCount`, `txCount`, `versionReported`, `sessionId` and `rtcState`
+(`NodeRtcState`: the low-battery flag for its hysteresis) are `RTC_DATA_ATTR`.
 They survive deep sleep and reset only when the node loses power or is flashed.
 
 `sessionId` (v2) is drawn once on the first wake after that, by
@@ -110,6 +120,15 @@ runs inside `bootloader_random_enable()` / `bootloader_random_disable()`
 so it comes before the battery ADC is configured; do not move ADC setup
 above it. `pickSessionId()` skips 0 (reserved); if every draw is 0 the wake
 sends a v1 frame and the next wake tries again.
+
+`faultState` (`NodeFaultState`, review A2) is `RTC_NOINIT_ATTR`: it
+survives watchdog resets, panics and brownouts, which re-initialise
+`RTC_DATA_ATTR`. `noteReset()` runs on every wake with
+`esp_reset_reason()`: after a power-on (or a bad magic, since NOINIT holds
+garbage then) it starts over; on a deep-sleep wake it changes nothing;
+otherwise it records the reason and counts watchdog/panic resets and
+brownouts. `runNode()` counts radio-init failures. The struct must stay
+trivial (a `static_assert` checks): a constructor would wipe it at boot.
 
 `bootCount` is incremented before it is used, so the first packet after a power
 loss carries `boot: 1`. The gateway depends on this: it treats `boot == 1` as a
@@ -126,7 +145,8 @@ first.
 
 - `id` is the resolved node id, `n-xxxxxx` unless a fixed `NODE_ID` is set.
 - `t` and `h` are `null` and `err` is `"dht"` when the sensor read failed.
-- `seq` is `txCount`. `lb` is 1 when the battery is below `LOW_BAT_VOLTAGE`.
+- `seq` is `txCount`. `lb` is 1 when the battery is below `LOW_BAT_VOLTAGE`,
+  and stays 1 until it is above `LOW_BAT_CLEAR_VOLTAGE` (hysteresis).
 - `sw` is `NODE_FW_VERSION`. `shouldReportVersion()` decides when it goes
   out: on every send while `versionReported` is false (the flag is set only
   after a send carrying it succeeds), on the first 3 sends after power-up, and
@@ -151,7 +171,16 @@ vectors in `test/test_payload/test_payload.cpp` are copied from loragateway's
 `test_parser.cpp`; change both together. The gateway accepts both formats,
 so `-D BINARY_PAYLOAD=0` goes back to JSON (which has no session id).
 
-Frames carry the v2 session id (flag bit 3, 4 bytes at the end), which needs
+Frames may end with an extension block (flag bit 4, layout in
+loragateway's CLAUDE.md, "Extension block"). The node adds the reset
+reason (`0x01`) and fault counters (`0x03`) on the sends that carry `sw`
+(first 3 after a reset, then daily) and on the first successful send after
+a counter changed. With send on change every frame also carries `0x02`,
+the longest gap until the next send (`HEARTBEAT_MINUTES`, or this wake's
+sleep if longer), which the gateway uses for the node's offline timeout. It needs a gateway with the
+extension block: older ones reject the frame. Flash the gateway first.
+
+Frames carry the v2 session id (flag bit 3, 4 bytes after `sw`), which needs
 loragateway with v2 support: older gateways reject the longer frame. Flash
 the gateway first. A node reflashed back to v1 firmware must be removed and
 re-approved on the gateway's `/devices` page. `ILoRaRadio::send()` takes

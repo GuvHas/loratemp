@@ -16,6 +16,8 @@ struct NodeConfig {
   int loraMaxRetries = LORA_MAX_RETRIES;
   int loraRetryDelayMs = LORA_RETRY_DELAY_MS;
   float lowBatVoltage = LOW_BAT_VOLTAGE;
+  // With NodeRtcState, lb stays set until the voltage is above this.
+  float lowBatClearVoltage = LOW_BAT_CLEAR_VOLTAGE;
   int sleepMinutes = SLEEP_MINUTES;
   // Show the display every Nth boot (see displayEveryNFromMinutes()).
   int displayEveryN = displayEveryNFromMinutes(DISPLAY_EVERY_MINUTES, SLEEP_MINUTES);
@@ -35,11 +37,41 @@ struct NodeConfig {
   bool binaryPayload = BINARY_PAYLOAD != 0;
   // v2 session id for binary frames (see pickSessionId()); 0 sends v1.
   uint32_t sessionId = 0;
+  // O2: below tierBatVoltage (and above criticalBatVoltage) sleep
+  // tierSleepMinutes. 0 turns the tier off.
+  float tierBatVoltage = TIER_BAT_VOLTAGE;
+  int tierSleepMinutes = TIER_SLEEP_MINUTES;
+  // O1: skip unchanged readings, send at least every heartbeatMinutes.
+  // Needs binaryPayload and a NodeRtcState; otherwise every wake sends.
+  bool sendOnChange = SEND_ON_CHANGE != 0;
+  int heartbeatMinutes = HEARTBEAT_MINUTES;
+  float deadbandTempC = DEADBAND_TEMP_C;
+  float deadbandHumidityPct = DEADBAND_HUMIDITY_PCT;
+  float deadbandVolts = DEADBAND_VOLTS;
+};
+
+// State runNode() keeps across deep sleep (RTC_DATA_ATTR in main.cpp).
+// Like the other RTC counters it resets when the node loses power.
+struct NodeRtcState {
+  // The low-battery flag of the last wake, for the hysteresis.
+  bool lowBattery = false;
+  // Send on change (O1): what the last successful send carried, and the
+  // minutes slept since then (lastSleepMinutes is added on each wake).
+  bool hasLastSent = false;
+  bool lastSentValid = false;
+  bool lastSentLowBattery = false;
+  float lastSentTempC = 0.0f;
+  float lastSentHumidityPct = 0.0f;
+  float lastSentVolts = 0.0f;
+  uint32_t minutesSinceSend = 0;
+  uint32_t lastSleepMinutes = 0;
 };
 
 struct NodeOutcome {
   bool dhtOk;
   bool loraOk;
+  // True when send-on-change skipped this wake's send (radio never started).
+  bool skipped;
   bool displayed;
   // What was sent, as text: the JSON payload, or "frame " plus the binary
   // frame in hex. Used for logging and tests.
@@ -61,9 +93,16 @@ struct NodeOutcome {
 // missing its one window to report (this node has no OTA path, so losing
 // that window meant not reporting again until a physical flash/battery
 // swap; Codex review on loratemp PR #12).
+// rtc, when given, carries state across wakes (low-battery hysteresis);
+// without it lb is a plain threshold. faults, when given (RTC_NOINIT, see
+// noteReset()), counts radio-init failures, and binary frames carry the
+// reset reason and counters in the extension block on the sends that also
+// carry the version (first 3 after a reset, then daily) and on the first
+// successful send after a counter changed.
 // Always ends by calling clock.deepSleep(), which never returns on real
 // hardware, so every code path — success, DHT failure, LoRa failure, or
 // LoRa init failure — is guaranteed to put the node back to sleep.
 NodeOutcome runNode(const NodeConfig& cfg, uint32_t bootCount, uint32_t& txCount,
                      bool& versionReported, ISensor& sensor, ILoRaRadio& radio,
-                     IDisplay& display, IPower& power, IClock& clock, ILogger& logger);
+                     IDisplay& display, IPower& power, IClock& clock, ILogger& logger,
+                     NodeRtcState* rtc = nullptr, NodeFaultState* faults = nullptr);

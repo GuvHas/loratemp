@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "radio_profile.h"
 
@@ -13,6 +14,17 @@ struct SensorReading {
   float humidityPct;
   bool valid;  // false if the DHT22 read failed after all retries
 };
+
+// DHT22 measuring range: -40 to 80 C and 0 to 100 % RH. A read outside it
+// (or NaN, or one already marked invalid) is a bad read, so runNode()
+// retries it instead of sending a spike to Home Assistant.
+bool isPlausibleReading(const SensorReading& reading);
+
+// The low-battery flag with hysteresis: set below setBelow, cleared only
+// above clearAbove, so a voltage that wobbles under load around the
+// threshold does not flap the lb binary sensor. wasLow is the previous
+// wake's flag. clearAbove <= setBelow behaves as a plain threshold.
+bool lowBatteryWithHysteresis(bool wasLow, float voltage, float setBelow, float clearAbove);
 
 // Builds the JSON payload sent over LoRa. Always emits every field (using
 // JSON null for t/h when the reading is invalid) so downstream MQTT
@@ -50,9 +62,62 @@ int formatPayload(char* buf, size_t bufSize, const char* nodeId,
 //
 // A non-zero sessionId makes it a v2 frame: flag bit 3 and the id as 4
 // little-endian bytes at the end. 0 sends v1 (no session).
+//
+// A non-null ext with anything set adds the extension block (flag bit 4,
+// always last): ext_len, then type/len/value entries in the order 0x01
+// reset reason, 0x03 fault counters, 0x02 max interval. Layout in
+// loragateway's CLAUDE.md ("Extension block"); gateways without it reject
+// such frames, so the gateway ships first.
+// Trivial on purpose (no member initializers): it lives in RTC_NOINIT
+// memory, which must not get a constructor. Use FaultCounts{} for zeros.
+struct FaultCounts {
+  uint8_t watchdogResets;
+  uint8_t brownouts;
+  uint8_t radioInitFailures;
+};
+struct FrameExtension {
+  int resetReason = -1;        // 0x01, esp_reset_reason_t; -1 leaves it out
+  bool hasFaults = false;      // 0x03
+  FaultCounts faults{};
+  uint8_t maxIntervalMin = 0;  // 0x02, longest gap until the next send; 0 leaves it out
+  bool empty() const { return resetReason < 0 && !hasFaults && maxIntervalMin == 0; }
+};
 int encodeFrame(uint8_t* buf, size_t bufSize, const char* nodeId, const SensorReading& reading,
                 float batteryVoltage, float lowBatteryThreshold, uint32_t bootCount,
-                uint32_t txCount, const char* swVersion, uint32_t sessionId = 0);
+                uint32_t txCount, const char* swVersion, uint32_t sessionId = 0,
+                const FrameExtension* ext = nullptr);
+
+// esp_reset_reason_t values (ESP-IDF 5) the fault counters care about.
+constexpr int kResetPowerOn = 1;
+constexpr int kResetSoftware = 3;
+constexpr int kResetPanic = 4;
+constexpr int kResetIntWdt = 5;
+constexpr int kResetTaskWdt = 6;
+constexpr int kResetOtherWdt = 7;
+constexpr int kResetDeepSleep = 8;
+constexpr int kResetBrownout = 9;
+
+// Review A2. Lives in RTC_NOINIT memory (main.cpp), which survives
+// watchdog resets, panics and brownouts where RTC_DATA_ATTR is
+// re-initialised, so the node can say why it restarted and how often.
+// After a power-on it holds garbage, hence the magic. Trivial on purpose,
+// like FaultCounts: no constructor may touch it at boot.
+constexpr uint32_t kFaultStateMagic = 0xC1FA1702u;
+struct NodeFaultState {
+  uint32_t magic;
+  uint8_t lastResetReason;
+  FaultCounts counts;
+  // What the last successful send carried, so a change is sent once.
+  FaultCounts reported;
+};
+
+static_assert(std::is_trivial<NodeFaultState>::value, "RTC_NOINIT state must have no constructor");
+
+// Call once per wake with esp_reset_reason(). A power-on (or bad magic)
+// starts the state over; a deep-sleep wake changes nothing; any other
+// reason becomes lastResetReason, and watchdog/panic resets and brownouts
+// are counted, saturating at 255.
+void noteReset(NodeFaultState& state, int resetReason);
 
 // v2 session id: drawn once per cold boot (RTC memory reset leaves it 0) and
 // kept through deep sleep, so the gateway can tell a power cycle from an old

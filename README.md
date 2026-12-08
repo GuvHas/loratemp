@@ -24,8 +24,9 @@ new firmware reaches a node over USB.
 2. Reads the DHT22, with one retry. The settle time and the retry wait are
    spent in light sleep rather than a busy loop.
 3. Reads the calibrated battery voltage.
-4. Sends one packet, with one retry. Each send has a TX-done timeout, so a
-   stuck radio can't keep the node awake.
+4. Sends one packet, with one retry, unless nothing changed (see "Send on
+   change"). Each send has a TX-done timeout, so a stuck radio can't keep
+   the node awake.
 5. Shows the reading on the OLED on the first boot, every 12th boot (about
    once an hour), or when the sensor or radio failed.
 6. Goes back to deep sleep.
@@ -37,9 +38,26 @@ fresh start.
 ### Battery handling
 
 - **Low battery** (`lb: 1`, shown as "Low Battery" in Home Assistant) below
-  3.5 V on the calibrated reading.
+  3.5 V on the calibrated reading. It clears only above 3.55 V, so it does
+  not flap while the voltage wobbles around 3.5 V.
+- **Low tier** below 3.6 V: the node wakes every 10 minutes instead of 5.
 - **Critical battery** below 3.3 V: the node still sends its reading, then
   sleeps 60 minutes instead of 5 to protect a nearly empty LiPo.
+
+### Send on change
+
+The radio is the most expensive part of a wake, so a node whose reading has
+not moved does not send it. A wake skips its packet when temperature moved
+less than 0.2 °C, humidity less than 2 % and the battery less than 50 mV
+since the last packet that went out, and the sensor-error and low-battery
+flags are unchanged. It still sends at least every 30 minutes, and its
+packets tell the gateway that, so a quiet node is not shown as offline in
+Home Assistant. Home Assistant therefore updates a stable room only every
+30 minutes. Build with `-D SEND_ON_CHANGE=0` to send every wake. This needs
+a gateway with frame extension support: flash the gateway first.
+
+A DHT22 read outside -40 to 80 °C or 0 to 100 % is treated as a failed
+read and retried, so a glitch does not reach Home Assistant as a spike.
 
 ## Packet format
 
@@ -86,8 +104,14 @@ PLATFORMIO_BUILD_FLAGS='-D NODE_ID=\"GarageTemp\"' pio run -e ttgo-lora32-v21 -t
 
 Once the node is approved on the gateway's `http://<gateway-ip>/devices` page,
 it shows up as its own device with Temperature, Humidity, Battery, Low Battery
-and Signal sensors, plus diagnostics for Boot Count, Sequence, Error, SNR and
-Packet Loss.
+and Signal sensors, plus diagnostics for Wake Count, Sequence, Error, SNR,
+Packet Loss, Last Reset Reason, Watchdog Resets, Brownouts and Radio Init
+Failures. The last four come from the node itself: it remembers why it last
+restarted and how often it hit a watchdog, a brownout or a radio that would
+not start (memory that survives those resets but not a power loss), and
+sends them on its first packets after a reset, once a day and whenever a
+count changes. They need a gateway with frame extension support (flash
+the gateway first).
 
 <!--
   SCREENSHOT PLACEHOLDER: insert a new screenshot of this node's device page
@@ -147,8 +171,16 @@ sense, such as TX power above 14 dBm.
 | `SLEEP_MINUTES` | 5 | Time between readings |
 | `SLEEP_JITTER_MS` | 5000 | Random offset applied to each sleep, ± |
 | `LOW_BAT_VOLTAGE` | 3.5 | Below this the packet carries `lb: 1` |
+| `LOW_BAT_CLEAR_VOLTAGE` | 3.55 | Once set, `lb` clears only above this |
 | `CRITICAL_BAT_VOLTAGE` | 3.3 | Below this the node sleeps `CRITICAL_SLEEP_MINUTES` |
 | `CRITICAL_SLEEP_MINUTES` | 60 | Sleep time on a critical battery |
+| `TIER_BAT_VOLTAGE` | 3.6 | Below this the node sleeps `TIER_SLEEP_MINUTES` (0 turns the tier off) |
+| `TIER_SLEEP_MINUTES` | 10 | Sleep time in the low battery tier |
+| `SEND_ON_CHANGE` | 1 | Skip unchanged readings (see "Send on change"); binary frames only |
+| `HEARTBEAT_MINUTES` | 30 | Longest gap between packets with send on change |
+| `DEADBAND_TEMP_C` | 0.2 | Temperature change that counts as a change |
+| `DEADBAND_HUMIDITY_PCT` | 2.0 | Humidity change that counts as a change |
+| `DEADBAND_VOLTS` | 0.05 | Battery change that counts as a change |
 | `BAT_DIVIDER_RATIO` | 2.0 | Battery divider on the board |
 | `BINARY_PAYLOAD` | 1 | Binary frame (1) or JSON (0) |
 | `LORA_TX_POWER_DBM` | 14 | TX power in dBm, 2 to 14 |
